@@ -1,0 +1,207 @@
+import asyncio
+import os
+import time
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    generate_latest,
+)
+
+from batcher import DynamicBatcher
+from jobs import JobProcessor
+from model import EmbeddingModel
+
+app = FastAPI(
+    title="InferEdge Worker",
+    version="0.4.0",
+)
+
+
+class InferenceRequest(BaseModel):
+    texts: list[str] = Field(min_length=1)
+
+
+class SingleInferenceResult(BaseModel):
+    embedding: list[float]
+    batch_size: int
+    inference_ms: float
+    queue_wait_ms: float
+
+
+class InferenceResponse(BaseModel):
+    results: list[SingleInferenceResult]
+
+
+model: EmbeddingModel | None = None
+batcher: DynamicBatcher | None = None
+job_processor: JobProcessor | None = None
+
+batching_enabled = True
+
+
+@app.on_event("startup")
+async def startup_event():
+    global model
+    global batcher
+    global job_processor
+    global batching_enabled
+
+    model = EmbeddingModel()
+
+    batching_enabled = (
+        os.getenv("BATCHING_ENABLED", "true").lower()
+        == "true"
+    )
+
+    max_batch_size = int(
+        os.getenv("MAX_BATCH_SIZE", "16")
+    )
+
+    max_wait_ms = int(
+        os.getenv("MAX_WAIT_MS", "10")
+    )
+
+    if batching_enabled:
+        batcher = DynamicBatcher(
+            model=model,
+            max_batch_size=max_batch_size,
+            max_wait_ms=max_wait_ms,
+        )
+
+        await batcher.start()
+
+        print(
+            f"Dynamic batching enabled: "
+            f"max_batch_size={max_batch_size}, "
+            f"max_wait_ms={max_wait_ms}",
+            flush=True,
+        )
+
+    else:
+        batcher = None
+
+        print(
+            "Dynamic batching disabled. "
+            "Using direct ONNX inference.",
+            flush=True,
+        )
+
+    job_processor = JobProcessor(model)
+    await job_processor.start()
+
+    print(
+        "Async job processor started",
+        flush=True,
+    )
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    if batcher is not None:
+        await batcher.stop()
+
+    if job_processor is not None:
+        await job_processor.stop()
+
+
+@app.get("/healthz")
+async def health():
+    return {
+        "status": "ok",
+        "service": "worker",
+        "model_loaded": model is not None,
+        "batching_enabled": batching_enabled,
+        "batcher_running": (
+            batcher is not None
+            and batcher._task is not None
+            and not batcher._task.done()
+        ),
+        "job_processor_running": (
+            job_processor is not None
+            and job_processor._task is not None
+            and not job_processor._task.done()
+        ),
+    }
+
+
+@app.post(
+    "/infer",
+    response_model=InferenceResponse,
+)
+async def infer(request: InferenceRequest):
+    if model is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Model is not ready",
+        )
+
+    cleaned_texts = [
+        text.strip()
+        for text in request.texts
+        if text.strip()
+    ]
+
+    if not cleaned_texts:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one non-empty text is required",
+        )
+
+    if batching_enabled:
+        if batcher is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Batcher is not ready",
+            )
+
+        results = await asyncio.gather(
+            *[
+                batcher.infer(text)
+                for text in cleaned_texts
+            ]
+        )
+
+    else:
+        start = time.perf_counter()
+
+        embeddings = await asyncio.to_thread(
+            model.encode,
+            cleaned_texts,
+        )
+
+        inference_ms = (
+            time.perf_counter() - start
+        ) * 1000
+
+        results = [
+            {
+                "embedding": embeddings[index].tolist(),
+                "batch_size": 1,
+                "inference_ms": round(
+                    inference_ms,
+                    3,
+                ),
+                "queue_wait_ms": 0.0,
+            }
+            for index in range(
+                len(cleaned_texts)
+            )
+        ]
+
+    return InferenceResponse(
+        results=[
+            SingleInferenceResult(**result)
+            for result in results
+        ]
+    )
+
+
+@app.get("/metrics")
+async def metrics():
+    return Response(
+        content=generate_latest(),
+        media_type=CONTENT_TYPE_LATEST,
+    )

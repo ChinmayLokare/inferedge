@@ -1,0 +1,31 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Environment
+.env
+
+# Models
+*.onnx
+*.onnx.data
+
+# Go build output
+gateway/gateway
+gateway/gateway.exe
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Benchmark temporary output
+bench/results/
+bench/tmp/

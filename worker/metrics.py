@@ -1,0 +1,28 @@
+from prometheus_client import Counter, Gauge, Histogram
+
+
+INFERENCE_REQUESTS_TOTAL = Counter(
+    "inference_requests_total",
+    "Total number of inference requests processed by the worker",
+)
+
+INFERENCE_DURATION_SECONDS = Histogram(
+    "inference_duration_seconds",
+    "Time spent performing ONNX inference",
+)
+
+INFERENCE_BATCH_SIZE = Histogram(
+    "inference_batch_size",
+    "Number of requests processed in each inference batch",
+    buckets=(1, 2, 4, 8, 12, 16),
+)
+
+INFERENCE_BATCH_WAIT_SECONDS = Histogram(
+    "inference_batch_wait_seconds",
+    "Time requests spend waiting before batch execution",
+)
+
+INFERENCE_QUEUE_DEPTH = Gauge(
+    "inference_queue_depth",
+    "Current number of requests waiting in the batching queue",
+)

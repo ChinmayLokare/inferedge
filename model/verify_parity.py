@@ -1,0 +1,118 @@
+from pathlib import Path
+
+import numpy as np
+import onnxruntime as ort
+from sentence_transformers import SentenceTransformer
+from transformers import AutoTokenizer
+
+
+MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+BASE_DIR = Path(__file__).resolve().parent
+ONNX_PATH = BASE_DIR / "minilm.onnx"
+
+
+def mean_pooling(last_hidden_state, attention_mask):
+    mask = np.expand_dims(attention_mask, axis=-1)
+
+    summed = np.sum(
+        last_hidden_state * mask,
+        axis=1
+    )
+
+    counts = np.clip(
+        np.sum(mask, axis=1),
+        a_min=1e-9,
+        a_max=None
+    )
+
+    return summed / counts
+
+
+def normalize(embeddings):
+    norms = np.linalg.norm(
+        embeddings,
+        axis=1,
+        keepdims=True
+    )
+
+    return embeddings / np.clip(
+        norms,
+        a_min=1e-12,
+        a_max=None
+    )
+
+
+def main():
+    texts = [
+        "Motor bearing overheating",
+        "Pump pressure dropped below threshold",
+        "Conveyor belt vibration increased",
+        "Cooling fan failure detected"
+    ]
+
+    print("Running PyTorch baseline...")
+
+    pytorch_model = SentenceTransformer(MODEL_NAME)
+
+    pytorch_embeddings = pytorch_model.encode(
+        texts,
+        convert_to_numpy=True,
+        normalize_embeddings=True
+    )
+
+    print("Running ONNX model...")
+
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+
+    session = ort.InferenceSession(
+        str(ONNX_PATH),
+        providers=["CPUExecutionProvider"]
+    )
+
+    encoded = tokenizer(
+        texts,
+        return_tensors="np",
+        padding=True,
+        truncation=True
+    )
+
+    outputs = session.run(
+        None,
+        {
+            "input_ids": encoded["input_ids"].astype(np.int64),
+            "attention_mask": encoded["attention_mask"].astype(np.int64)
+        }
+    )
+
+    onnx_embeddings = mean_pooling(
+        outputs[0],
+        encoded["attention_mask"]
+    )
+
+    onnx_embeddings = normalize(onnx_embeddings)
+
+    absolute_difference = np.abs(
+        pytorch_embeddings - onnx_embeddings
+    )
+
+    max_difference = np.max(absolute_difference)
+    mean_difference = np.mean(absolute_difference)
+
+    cosine_similarities = np.sum(
+        pytorch_embeddings * onnx_embeddings,
+        axis=1
+    )
+
+    print("\nParity results")
+    print(f"Max absolute difference:  {max_difference:.8f}")
+    print(f"Mean absolute difference: {mean_difference:.8f}")
+
+    print("\nCosine similarity per sentence:")
+
+    for text, similarity in zip(texts, cosine_similarities):
+        print(f"{similarity:.8f}  |  {text}")
+
+
+if __name__ == "__main__":
+    main()

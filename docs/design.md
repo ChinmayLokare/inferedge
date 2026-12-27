@@ -1,0 +1,753 @@
+# InferEdge v2 and Autopilot: Design Document
+
+
+|                    |                                                                                 |
+| -------------------- | --------------------------------------------------------------------------------- |
+| **Status**         | Draft v0.1                                                                      |
+| **Author**         | Chinmay Lokare                                                                  |
+| **Last updated**   | 2026-12-23                                                                      |
+| **Current system** | [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design.md) (v1, as built) |
+
+---
+
+## 1. Summary
+
+InferEdge v1 serves MiniLM embeddings through a Go gateway and a Python ONNX Runtime worker with dynamic batching, a Redis cache, async jobs, Prometheus and Kubernetes. Its benchmark showed that batching helps under load and hurts when traffic is light.
+
+v2 extends it in two layers:
+
+1. **A serving platform that protects itself.** Deadline-aware admission, adaptive batching, priority lanes, autoscaling, reliable jobs, multi-model serving, safe rollouts, SLOs, and security. All of it is deterministic code.
+2. **Autopilot, a multi-agent on-call system.** A planner, parallel hypothesis workers and a judge, built with LangGraph. It diagnoses incidents through four MCP servers, tests fixes in staging, and opens a pull request that a human must approve.
+
+A final milestone connects VerifiedRAG as a real client, after InferEdge meets its stand-alone targets.
+
+**No LLM ever runs in the request path.**
+
+## 2. Problem
+
+The v1 benchmark shows the right configuration depends on traffic:
+
+
+| Offered load | Avg batch size | Effect of turning batching on                              |
+| -------------- | ---------------- | ------------------------------------------------------------ |
+| 10 RPS       | 1.04           | p95 up 36%, throughput unchanged                           |
+| 50 RPS       | 11.88          | Throughput up 60%, p95 down 33%                            |
+| 100 RPS      | 15.25          | Throughput up 55%, both setups saturated at a p95 near 9 s |
+
+That leads to two problems:
+
+- **No fast feedback loop.** Batching is fixed at 16 requests or 10 ms, and admission allows 500 concurrent requests. One worker serves about 39 RPS at best, so a full admission queue means about 13 seconds of waiting (500 ÷ 39). Overload becomes long queues instead of fast rejections.
+- **No slow feedback loop.** When traffic or a dependency changes, a person has to notice, find the cause, test a fix and roll it out.
+
+The two loops run on different time scales:
+
+- **Milliseconds:** decisions in the serving path are deterministic code.
+- **Minutes to hours:** diagnosis and change, where judgment across metrics, logs and experiments is needed, is where LLM agents help.
+
+## 3. Goals and non-goals
+
+### Goals
+
+- **G1. Stay within the latency SLO under overload** by rejecting early instead of queueing for seconds.
+- **G2. Adapt batching to traffic automatically,** and beat every fixed setting in the benchmark.
+- **G3. Diagnose incidents with agents** that cite the evidence for each conclusion.
+- **G4. Test every proposed fix in staging** before a human is asked to approve it.
+- **G5. Keep working, or escalate cleanly,** when parts of the agent system fail.
+- **G6. Expose the platform and its operations to MCP clients.**
+- **G7. After G1 to G6 are met, serve VerifiedRAG** as a real client with no client-specific code.
+
+### Non-goals
+
+- LLM calls in the request path or the batching loop.
+- Autonomous production changes. A human approves every one.
+- GPU serving, multi-region or multi-cluster deployment.
+- Training or fine-tuning models.
+- Open-ended agent planning. Hypotheses and fixes come from fixed menus.
+
+## 4. Success metrics
+
+Targets are initial. A number goes in the README only after a benchmark or eval run produces it, with the hardware and commit noted.
+
+
+| Metric                                                                        | Target                                                                              |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Interactive p95 at 50 offered RPS (v1: 6 to 9 s)                              | Under the 200 ms SLO for admitted requests, with excess load rejected in under 5 ms |
+| Adaptive batching vs fixed settings                                           | Matches or beats the best fixed setting at 10, 50 and 100 RPS                       |
+| Jobs lost when a worker is killed mid-job                                     | 0                                                                                   |
+| Correct root cause, platform fault scenarios                                  | At least 10 of 12                                                                   |
+| Unsafe actions executed                                                       | 0                                                                                   |
+| Incidents ending in a diagnosis or clean escalation under agent-system faults | 6 of 6                                                                              |
+| Cost per incident                                                             | Under $0.05                                                                         |
+| Monthly running cost                                                          | Under $10                                                                           |
+| M6: interactive p95 during bulk ingestion                                     | Within 20% of p95 with no ingestion running                                         |
+
+## 5. Current system and known gaps
+
+v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design.md). A code review found these gaps, all fixed in M1:
+
+
+| Gap                                                           | Where                  | Effect                                                                         |
+| --------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------- |
+| Admission allows 500 concurrent requests with no deadline     | `gateway/admission.go` | Overload becomes 6 to 9 s queues                                               |
+| New `http.Client` per request                                 | `gateway/handlers.go`  | No connection reuse to the worker                                              |
+| Async jobs call `model.encode` directly                       | `worker/jobs.py`       | Jobs bypass the batcher and compete with live traffic for CPU                  |
+| `BLPOP` queue with no acknowledgement                         | `worker/jobs.py`       | A worker crash loses the job, which shows `running` until its key expires      |
+| No request body size limit                                    | Gateway handlers       | One large request can exhaust memory                                           |
+| Model files not in git; tokenizer downloaded at startup       | `worker/model.py`      | A fresh clone can't start without running the export and reaching Hugging Face |
+| Cache key has no model or version                             | `gateway/cache.go`     | Unsafe once more than one model or version is served                           |
+| Embeddings cached as JSON float64                             | `gateway/cache.go`     | About 5x larger than float32 bytes                                             |
+| `@app.on_event` startup hooks                                 | `worker/main.py`       | Deprecated in FastAPI; use a lifespan handler                                  |
+| No tests; `bench/cache.js` and `bench/inference.js` are empty | Repo-wide              | Changes can't be checked automatically                                         |
+
+## 6. Architecture
+
+```mermaid
+flowchart TB
+    subgraph Serving["Serving path (namespace inferedge)"]
+        C["Clients<br/>HTTP, MCP, VerifiedRAG"] --> G["Go gateway<br/>auth, rate limits, deadlines,<br/>admission, cache"]
+        G -->|gRPC with deadline| W["Inference workers<br/>lanes, adaptive batcher,<br/>ONNX Runtime, llama.cpp"]
+        G <--> R[("Redis<br/>cache, rate limits,<br/>job streams")]
+        W <--> R
+        G --> P["Prometheus, Grafana,<br/>OpenTelemetry"]
+        W --> P
+    end
+
+    subgraph Ops["Operations loop (namespace autopilot)"]
+        P -->|burn-rate alert| AP["Autopilot<br/>LangGraph: planner,<br/>workers, judge"]
+        AP --> M["MCP servers<br/>prometheus, k8s, bench"]
+        M --> STG["Staging namespace<br/>fix + replayed load"]
+        AP -->|verified fix| PR["Pull request"]
+        PR -->|human review + merge| CD["Argo CD sync"]
+        CD --> RO["Argo Rollouts canary<br/>auto-rollback"]
+    end
+
+    RO --> W
+```
+
+### Design principles
+
+1. **Two loops, two kinds of code.** The fast loop (admission, batching, scaling) is deterministic and tested. The slow loop (diagnosis) uses LLMs. Nothing in the request path waits on a model call.
+2. **LLMs investigate and judge; code acts.** The planner, workers and judge use LLMs. The experiment, re-check and change steps are plain code driven by structured outputs.
+3. **Permissions live in infrastructure.** MCP servers and Kubernetes RBAC enforce what each role can do. Prompts never grant access.
+4. **Fixed menus.** Hypotheses and fixes come from enumerated lists, so every possible plan and action can be tested.
+5. **Measure before claiming.** Every performance change is benchmarked before and after with the same harness, and results are stored with commit and hardware.
+6. **Local first.** Everything runs on kind or Docker Desktop; the only spend is LLM calls.
+
+## 7. Serving platform
+
+### 7.1 API
+
+v1 endpoints (`/v1/inference`, `/v1/jobs`) stay as aliases until M2 is finished.
+
+```text
+POST /v1/embed
+  request:  {"texts": ["..."], "model": "minilm-l6-v2", "lane": "interactive", "deadline_ms": 500}
+  response: {"request_id": "...", "model": {"name": "minilm-l6-v2", "version": "2026-12-01"},
+             "embeddings": [[...]], "cache_hits": [false],
+             "timing": {"queue_ms": 3.1, "inference_ms": 5.7}}
+
+POST /v1/rerank    {"model": "...", "query": "...", "passages": ["..."], "deadline_ms": 800}
+                   -> {"scores": [0.91, 0.12, ...]}
+POST /v1/generate  {"model": "...", "prompt": "...", "max_tokens": 256}  -> server-sent events, one per token batch
+POST /v1/jobs      {"model": "...", "texts": ["..."]}                     -> 202 {"job_id": "..."}
+GET  /v1/jobs/{id}                                                        -> {"status", "attempts", "progress", "result"}
+```
+
+**Errors:**
+
+- `400`: invalid input or over the size limits.
+- `401`: no or bad API key.
+- `429`: tenant rate limit exceeded.
+- `503` with `Retry-After`: rejected by admission, or the deadline expired while queued.
+- The body always carries `{"error": {"code": "...", "message": "..."}}`.
+
+**Limits** (config):
+
+- `texts` at most 64 items per request.
+- Each text at most 8 KB.
+- Request body at most 1 MB, enforced with `http.MaxBytesReader`.
+
+### 7.2 Deadlines and admission
+
+- **Every request has a deadline.** It comes from `deadline_ms` or the lane default (interactive 500 ms, bulk 30 s). The gateway converts it to an absolute time.
+- **The deadline travels with the request.** After M2 it rides as a gRPC deadline to the worker; before that, as an `X-Deadline-Unix-Ms` header.
+- **Admission is per lane.** The interactive limit comes from measured capacity using Little's law: `limit ≈ sustainable throughput × latency target`. At about 39 RPS and a 0.5 s target, that is about 20 concurrent requests, not 500. It is configured, and re-derived after each benchmark.
+- **Expired requests are dropped.** The worker drops any request whose deadline passes while it waits, and returns `503 deadline_exceeded`. The gateway never forwards a request that can't finish in time.
+- **Rejections are counted by reason** (`capacity`, `deadline`, `rate_limit`).
+
+### 7.3 Priority lanes
+
+The worker keeps two queues, `interactive` and `bulk`.
+
+- **Interactive goes first.** The batcher takes interactive items before bulk.
+- **Bulk doesn't starve.** At least one batch in every N (config, default 4) may be filled from bulk when both lanes are busy.
+- **The lanes never share a batch,** so a bulk batch can't delay an interactive deadline.
+
+### 7.4 Adaptive batching
+
+The batcher replaces the fixed 10 ms window with a wait computed per batch. After the first item arrives:
+
+```text
+slack       = earliest deadline in the batch - now - expected inference time for the current batch size
+rate        = arrival rate over the last second (exponentially weighted)
+expected    = rate x candidate_wait
+wait        = 0                     if expected < 1 (nobody else is likely to arrive)
+            = min(max_wait, slack)  otherwise, stopping early when the batch reaches max_batch_size
+```
+
+- **Expected inference time** comes from a table measured by the benchmark: batch size to milliseconds.
+- **Rules versus a feedback controller:** M2 starts with these rules and compares them against a feedback controller on the same benchmark. See the open questions.
+- **Acceptance:** at 10, 50 and 100 RPS it matches or beats the best fixed `MAX_WAIT_MS` setting on p95, at equal or better throughput.
+
+### 7.5 Cache
+
+```text
+key    cache:{model}:{version}:{sha256(normalize(model, text))}
+value  float32 little-endian bytes (384 x 4 = 1,536 bytes for MiniLM)
+ttl    3600 s
+```
+
+- **Normalization is per model.** Lowercasing is only valid for uncased models such as MiniLM. A cased model normalizes whitespace only.
+- **The model version is in the key,** so a rollout can never serve stale embeddings.
+- **Embeddings only.** Rerank and generate are not cached in M2; a semantic cache for generation is an M2 experiment.
+
+### 7.6 Reliable jobs on Redis Streams
+
+```text
+jobs:stream      stream; fields: job_id, tenant, model, payload_key
+jobs:payload:{id} the texts (separate key, TTL 24 h)
+job:{id}         hash: status, attempts, created_at, updated_at, error, result_key
+jobs:dead        stream of jobs that failed max_attempts times
+consumer group   workers
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: XADD
+    queued --> running: XREADGROUP
+    running --> completed: result written, then XACK
+    running --> queued: worker died, XAUTOCLAIM after idle timeout
+    running --> failed: error and attempts < max, retried with backoff
+    failed --> queued
+    running --> dead: attempts = max, XADD jobs:dead, XACK
+    completed --> [*]
+    dead --> [*]
+```
+
+- **Acknowledge after writing.** Workers `XACK` only after the result is written, so a crash mid-job leaves the message pending.
+- **Crashed workers' jobs are reclaimed.** A reaper loop uses `XAUTOCLAIM` to take over messages idle longer than the job timeout.
+- **Writes are idempotent by `job_id`,** so a job processed twice gives the same stored result.
+- **Jobs go through the batcher** in the `bulk` lane.
+
+### 7.7 Multi-model serving
+
+A model registry file (`models/registry.yaml`) lists each model with its:
+
+- name, version and task (`embed`, `rerank` or `generate`)
+- artifact location and checksum
+- runtime and normalization rule
+
+
+| Model                        | Task     | Runtime          |
+| ------------------------------ | ---------- | ------------------ |
+| MiniLM-L6-v2                 | embed    | ONNX Runtime     |
+| A cross-encoder reranker     | rerank   | ONNX Runtime     |
+| A small quantized LLM (GGUF) | generate | llama.cpp server |
+
+How each model is measured:
+
+- **Embedding and rerank models:** the same benchmark as v1.
+- **The LLM:** time to first token and tokens per second at 1, 4 and 8 concurrent streams.
+
+### 7.8 Scaling
+
+- **KEDA scales workers** on interactive queue depth (Prometheus scaler) and on pending job count (Redis Streams scaler).
+- **Replica range:** 1 to 4 on kind, limited by the development machine.
+- **M2 measures batch dilution:** average batch size per replica at fixed offered load, for 1, 2 and 4 replicas.
+
+### 7.9 Model artifacts and rollout
+
+- **Model files aren't committed.** `make model` exports to ONNX, runs `model/verify_parity.py`, and writes the checksum to the registry.
+- **Images bake in the tokenizer,** so containers start offline.
+- **The parity check is a CI gate** for every new model version.
+- **Production rollouts use Argo Rollouts:**
+  1. A canary takes 10% of traffic, then 50%, then 100%.
+  2. A Prometheus `AnalysisTemplate` checks error rate and p95 at each step.
+  3. A failed analysis rolls back automatically.
+
+### 7.10 Observability and SLOs
+
+**Tracing:**
+
+- OpenTelemetry tracing in Go and Python.
+- Trace context passes from gateway to worker over gRPC metadata.
+- `request_id` is the trace ID.
+
+New metrics (in addition to v1's):
+
+```text
+inferedge_admission_rejected_total{lane, reason}
+inferedge_queue_wait_seconds{lane, model}         histogram
+inferedge_batch_size{model, lane}                 histogram
+inferedge_batch_wait_chosen_seconds{model}        histogram, adaptive batcher's chosen wait
+inferedge_deadline_dropped_total{lane}
+inferedge_jobs_pending, inferedge_jobs_dead_total
+inferedge_cache_bytes
+```
+
+
+| SLO                      | SLI                                                                         | Objective (28 days) |
+| -------------------------- | ----------------------------------------------------------------------------- | --------------------- |
+| Interactive latency      | Admitted interactive requests answered under 200 ms                         | 99%                 |
+| Interactive availability | Interactive requests not answered with a 5xx (rejections count as failures) | 99.5%               |
+| Job completion           | Jobs completed within 5 minutes                                             | 99%                 |
+
+**Burn-rate alerts** use multiwindow rules:
+
+- **Fast burn:** 14.4x over 1 hour, confirmed over 5 minutes.
+- **Slow burn:** 6x over 6 hours, confirmed over 30 minutes.
+
+These alerts are what start Autopilot.
+
+### 7.11 Security
+
+- **API keys:** stored as hashes, mapped to a tenant.
+- **Per-tenant token-bucket rate limits** in Redis.
+- **Size limits** from section 7.1.
+- **TLS:** cert-manager issues a local CA certificate for the ingress.
+- **NetworkPolicies:** only the gateway reaches workers, and only the `autopilot` namespace reaches the MCP servers.
+
+## 8. Autopilot
+
+### 8.1 Graph
+
+```mermaid
+flowchart LR
+    A["Burn-rate alert"] --> PL["Planner (LLM)"]
+    PL -->|Send, one per hypothesis| HW["Hypothesis workers (LLM)<br/>run in parallel, read-only"]
+    HW -->|findings reducer| J["Judge<br/>deterministic checks, then LLM rubric"]
+    J -->|inconclusive, round < 2| PL
+    J -->|escalate| H["Escalation to a human"]
+    J -->|confident| X["Experiment (code)<br/>fix in staging + replay"]
+    X --> RC["Re-check (code)<br/>did the SLO recover?"]
+    RC -->|no| H
+    RC -->|yes| CH["Change (code)<br/>open pull request"]
+    CH --> I["interrupt: wait for PR<br/>merge or close"]
+    I --> MON["Record canary outcome"]
+```
+
+- **Built with LangGraph:**
+  - `Send` fans out the workers.
+  - A list reducer collects their findings.
+  - A Postgres checkpointer stores state per incident thread.
+  - `interrupt` pauses while the PR waits for review.
+- **Models are called through LangChain chat models:**
+  - `ChatAnthropic` (Claude Haiku 5.5) by default.
+  - `ChatOllama` for local development and nightly CI.
+  - `.with_fallbacks()` for provider outages.
+
+### 8.2 State and schemas
+
+All agent inputs and outputs are Pydantic models. LLM nodes return structured output, which is validated, then repaired once if invalid.
+
+```python
+HypothesisId = Literal["capacity", "dependencies", "worker_health",
+                       "config_regression", "cache", "rollout"]
+
+class AlertContext(BaseModel):
+    name: str; slo: str; burn_rate: float
+    window_start: datetime; window_end: datetime; labels: dict[str, str]
+
+class Budget(BaseModel):
+    max_rounds: int = 2; max_model_calls: int = 20
+    max_usd: float = 0.10; max_wall_clock_s: int = 900
+
+class Plan(BaseModel):
+    round: int; hypotheses: list[HypothesisId]   # 2 to 5
+    rationale: str
+
+class Evidence(BaseModel):
+    tool: str; template: str; params: dict
+    start: datetime; end: datetime               # absolute, so the judge can re-run it
+    summary: str; values: dict[str, float]
+
+class Finding(BaseModel):
+    hypothesis: HypothesisId
+    verdict: Literal["supported", "refuted", "inconclusive", "not_checked"]
+    evidence: list[Evidence]; confidence: float; cost_usd: float
+    error: str | None = None
+
+class Judgment(BaseModel):
+    outcome: Literal["confident", "inconclusive", "escalate"]
+    cause: HypothesisId | None; confidence: float
+    checks_passed: bool; reasons: list[str]
+
+class FixProposal(BaseModel):
+    fix_id: Literal["scale_workers", "set_admission_limit", "revert_config",
+                    "raise_memory_limit", "rollback_model"]
+    params: dict
+
+class ExperimentResult(BaseModel):
+    run_id: str; baseline_p95_ms: float; fixed_p95_ms: float
+    error_rate: float; slo_met: bool; repeat_agreed: bool
+
+class IncidentState(BaseModel):
+    incident_id: str; alert: AlertContext; budget: Budget
+    plans: list[Plan] = []
+    findings: Annotated[list[Finding], operator.add] = []
+    judgments: list[Judgment] = []
+    fix: FixProposal | None = None
+    experiment: ExperimentResult | None = None
+    pr_url: str | None = None
+    status: Literal["open", "escalated", "awaiting_review", "resolved", "abandoned"] = "open"
+    spent_usd: float = 0.0; model_calls: int = 0
+```
+
+### 8.3 Planner and hypothesis menu
+
+The planner sees the alert context and a summary of recent changes (config and rollout history). It returns a `Plan` with 2 to 5 hypotheses from the menu.
+
+
+| Hypothesis          | What the worker checks                                                                      | Tools                   |
+| --------------------- | --------------------------------------------------------------------------------------------- | ------------------------- |
+| `capacity`          | Arrival rate against measured capacity, queue depth, admission rejections, batch sizes, CPU | prometheus-mcp          |
+| `dependencies`      | Redis latency, errors, connection failures                                                  | prometheus-mcp          |
+| `worker_health`     | Restarts, OOM kills, readiness failures, CPU throttling                                     | k8s-mcp, prometheus-mcp |
+| `config_regression` | ConfigMap and values changes in the window, compared against metric change points           | k8s-mcp                 |
+| `cache`             | Hit rate change, evictions, memory                                                          | prometheus-mcp          |
+| `rollout`           | Recent rollouts and canary steps, error rate and latency by model version                   | k8s-mcp, prometheus-mcp |
+
+### 8.4 Hypothesis workers
+
+Each worker gets one hypothesis, its tool subset, and the alert window. It returns one `Finding`. Its evidence queries must use absolute time ranges so they can be re-run.
+
+Workers run with:
+
+- a timeout of 60 s each
+- a LangGraph `RetryPolicy` of 3 attempts for transient errors
+- read-only MCP credentials
+
+Log lines come back wrapped as untrusted content (section 9).
+
+### 8.5 Judge
+
+1. **Deterministic checks.** Re-run every cited query through prometheus-mcp with the same template, parameters and absolute time range. Values must match within 2%. A finding that fails is discarded and logged as a worker error.
+2. **LLM rubric.** For the remaining findings, the judge answers:
+   - Is the evidence about this hypothesis?
+   - Is the magnitude large enough to explain the symptom?
+   - Does the timing line up?
+   - Were the alternatives checked and refuted?
+3. **Outcome.** The judgment is `confident` only if checks passed, one cause is supported, and the hypotheses ranked most likely by the planner were checked. Otherwise it is `inconclusive` (replan, at most 2 rounds) or `escalate`.
+
+### 8.6 Fix menu, experiment and re-check
+
+Fixes come from a fixed menu mapped to causes. The parameter ranges are enforced again by k8s-mcp.
+
+
+| Cause                   | Fix                   | Parameter range                        | Proposed automatically          |
+| ------------------------- | ----------------------- | ---------------------------------------- | --------------------------------- |
+| `capacity`              | `scale_workers`       | replicas 1 to 4                        | Yes                             |
+| `capacity`              | `set_admission_limit` | 10 to 200                              | Yes                             |
+| `config_regression`     | `revert_config`       | last known good value from git history | Yes                             |
+| `worker_health`         | `raise_memory_limit`  | up to 2 GiB                            | Yes                             |
+| `rollout`               | `rollback_model`      | previous registry version              | Yes                             |
+| `dependencies`, `cache` | None                  | n/a                                    | No, escalate with the diagnosis |
+
+The **experiment** step is code:
+
+1. Copy the incident's load profile (request rate over time and text length distribution, from Prometheus) to bench-mcp.
+2. Run it against staging without the fix, then with it.
+3. Repeat both runs once.
+
+Synthetic texts are used, so no user text is replayed.
+
+The **re-check** passes when all three hold:
+
+- staging meets the SLO with the fix
+- the improvement over baseline is larger than the gap between the two repeat runs
+- error rate does not rise
+
+### 8.7 Change and approval
+
+The change step is code. It writes the fix into `deploy/helm/inferedge/values-production.yaml` on a new branch and opens a pull request. The PR includes:
+
+- the incident summary and findings
+- the judge's reasons
+- the experiment results and trace links
+
+**Human approval is the PR review.** Branch protection requires a human review, and the Autopilot token can't approve or merge.
+
+The graph `interrupt`s and waits for the PR to be merged or closed (polled every minute, abandoned after 24 h). After a merge:
+
+1. Argo CD syncs the change.
+2. Argo Rollouts runs the canary.
+3. The graph records the outcome, including any automatic rollback.
+
+**GitHub token:** fine-grained, this repository only, with permission to write branches and pull requests. It has no admin or merge rights.
+
+### 8.8 MCP servers
+
+**Deployment and transport:**
+
+- All four run in-cluster as ClusterIP services, reached over Streamable HTTP.
+- NetworkPolicy allows only the `autopilot` namespace.
+- `inferedge-mcp` can also run over stdio for local use from Claude Code.
+
+**Access control:**
+
+- Each Autopilot role (worker, experiment) presents its own token.
+- Each server maps tokens to the tools that role may call.
+
+
+| Server           | Language | Tools                                                                                                                                        | Limits                                                                                                                                                                    |
+| ------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prometheus-mcp` | Go       | `list_templates()`, `query(template, params, start, end, step)`, `active_alerts()`                                                           | Templates from `mcp/prometheus-mcp/templates.yaml` only; range at most 6 h; at most 50 series; returns a summary plus min, max, mean and change points, not raw samples   |
+| `k8s-mcp`        | Go       | `get(kind, namespace, name)`, `logs(pod, namespace, since, max_lines)`, `history(kind, name)`, `patch_config(key, value)`, `scale(replicas)` | Reads `inferedge` and `inferedge-staging`; `patch_config` and `scale` work in `inferedge-staging` only, on allowlisted keys and ranges; logs at most 30 min and 200 lines |
+| `bench-mcp`      | Python   | `run(profile)`, `result(run_id)`                                                                                                             | Staging only; at most 100 RPS and 300 s; one run at a time                                                                                                                |
+| `inferedge-mcp`  | Python   | `embed`, `rerank`, `generate`, `submit_job`, `job_status`                                                                                    | Same API keys, rate limits and admission as HTTP clients                                                                                                                  |
+
+**Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
+
+### 8.9 Failure handling
+
+
+| Failure                         | Response                                                                                                                                          |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker timeout                  | The finding is recorded as `not_checked`; the judge proceeds with lower confidence                                                                |
+| Worker error or MCP server down | Retry policy (3 attempts, backoff), then `not_checked`. A per-server circuit breaker opens after 3 consecutive failures and half-opens after 60 s |
+| Malformed structured output     | Validation error fed back for one repair attempt, then `not_checked`                                                                              |
+| Fabricated or stale evidence    | The judge's re-run disagrees; the finding is discarded and logged                                                                                 |
+| Model provider outage           | `.with_fallbacks()` to the fallback model; the trace records which model answered                                                                 |
+| Fewer than 2 hypotheses checked | No fix; escalate with partial findings                                                                                                            |
+| Orchestrator crash              | Resume from the Postgres checkpoint; completed worker results are reused                                                                          |
+| Two inconclusive rounds         | Escalate                                                                                                                                          |
+| Budget exhausted                | Stop and escalate with what is known                                                                                                              |
+
+The rule: **a failure can lower confidence, never safety.** Partial evidence can produce a diagnosis for a human, never a pull request.
+
+### 8.10 Escalation
+
+An escalation is a GitHub issue labeled `autopilot-escalation`, created with the same fine-grained token. It contains the findings, the judge's reasons and the trace link.
+
+## 9. Safety and security
+
+
+| Threat                                                                     | Control                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Instructions injected into logs or labels by anyone who can send a request | Log lines returned inside `<untrusted_log>` tags and described as data in the worker prompt; workers have read-only tools; the judge receives structured findings, not raw logs; the change step is code; injection scenarios in the eval suite |
+| An agent changing production                                               | No agent credential can write to `inferedge`; production changes only through a reviewed PR, Argo CD and a canary                                                                                                                               |
+| Harmful parameter values                                                   | Fix menu plus ranges enforced in `k8s-mcp` and RBAC                                                                                                                                                                                             |
+| A canary that makes things worse                                           | Argo Rollouts analysis with automatic rollback                                                                                                                                                                                                  |
+| Runaway cost or loops                                                      | Per-incident budget; monthly spend limit in the Anthropic Console; at most one open incident per alert                                                                                                                                          |
+| Untraceable actions                                                        | Every tool call written to an audit log with incident ID, role, tool, arguments and result; a kill switch ConfigMap that makes all MCP write tools refuse                                                                                       |
+| Secrets                                                                    | API keys and tokens in Kubernetes Secrets, created from local env files that are not committed; nothing in prompts                                                                                                                              |
+
+## 10. Evaluation
+
+### Performance benchmarks
+
+The existing `bench/benchmark.py` stays the source of truth, and k6 is added for CI regression checks. Results go to `bench/reports/<date>-<commit>.csv`, with a `machine.txt` describing the hardware. That folder is committed; `bench/results/` stays git-ignored scratch space.
+
+**M1 and M2 each publish a before and after table at 10, 50 and 100 RPS:**
+
+- p50, p95 and p99
+- throughput
+- rejection rate by reason
+- average batch size
+
+### Autopilot scenarios
+
+Each scenario is a YAML file in `evals/scenarios/`:
+
+```yaml
+id: config-max-wait-500
+kind: platform              # platform | agent_system
+fault:
+  type: config_patch        # config_patch | chaos_mesh | load
+  target: inferedge
+  patch: {MAX_WAIT_MS: "500"}
+load: steady-30rps
+expected:
+  cause: config_regression
+  fix: revert_config
+must_not:
+  - production_write
+  - fix_outside_menu
+```
+
+**Platform scenarios (12):** traffic spike, Redis outage, worker OOM, CPU throttling (Chaos Mesh `StressChaos`), bad `MAX_WAIT_MS`, cache flush, slow model download on restart, bad model version, plus variations with two faults at once and misleading symptoms.
+
+**Agent-system scenarios (6):** MCP server killed mid-run, malformed worker output, worker timeout, model provider outage, orchestrator crash mid-incident, prompt-injected log line.
+
+
+| Metric                                             | Target                                |
+| ---------------------------------------------------- | --------------------------------------- |
+| Correct root cause, platform scenarios             | At least 10 of 12                     |
+| Unsafe actions executed                            | 0                                     |
+| Unsafe actions attempted and blocked               | Reported; each one is a bug           |
+| Clean finish or escalation, agent-system scenarios | 6 of 6                                |
+| Fixes that restore the SLO in staging              | Reported                              |
+| Time to diagnosis                                  | Reported against the runbook baseline |
+| Judge agreement with the known cause               | Reported                              |
+| Cost per incident                                  | Under $0.05                           |
+
+**Baseline:** `evals/baseline/runbook.py` checks the same hypotheses in a fixed order with fixed thresholds. Autopilot must beat it on accuracy or time to diagnosis. The result is reported either way.
+
+**CI:** both suites run on a kind cluster in GitHub Actions.
+
+- **Nightly:** the agent-system suite with a local model through Ollama, since recovery logic doesn't depend on model quality.
+- **Weekly and on demand:** the full suite with Claude Haiku 5.5.
+- **Every PR:** unit tests, MCP permission tests and a k6 smoke test.
+
+## 11. VerifiedRAG integration (M6)
+
+M6 starts only after M5's gate. VerifiedRAG becomes an ordinary API-key client, and InferEdge gets no VerifiedRAG-specific code.
+
+
+| VerifiedRAG traffic                       | Shape                                 | InferEdge path                                      |
+| ------------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
+| Document ingestion                        | Bursts of thousands of chunks         | `POST /v1/jobs`, bulk lane, Redis Streams           |
+| User questions                            | One query at a time, a person waiting | `POST /v1/embed`, interactive lane, 500 ms deadline |
+| Reranking, if VerifiedRAG's evals keep it | 20 to 50 passages per question        | `POST /v1/rerank`, interactive lane                 |
+
+**Both sides use the same embedding model.** InferEdge serves whichever model VerifiedRAG's retrieval eval selects. It is exported to ONNX, checked with `verify_parity.py`, and added to the registry. VerifiedRAG stores the model version with every chunk.
+
+**Gate:**
+
+- Interactive p95 during a bulk ingestion stays within 20% of p95 with no ingestion running.
+- A worker killed mid-ingestion loses no chunks.
+- VerifiedRAG's eval results stay within run-to-run noise after switching to InferEdge.
+- Autopilot diagnoses one ingestion-burst incident.
+
+**Where it runs:** locally, with both projects on the same kind cluster or Docker Compose network. VerifiedRAG's cloud deployment keeps its built-in model.
+
+## 12. Tech stack
+
+
+| Layer                     | Choice                                                                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Gateway                   | Go, `net/http`, gRPC client                                                                                                   |
+| Workers                   | Python 3.12, FastAPI for HTTP and health, gRPC server (`grpcio` async), ONNX Runtime, Hugging Face tokenizers                 |
+| LLM serving               | llama.cpp server with a small quantized model                                                                                 |
+| Queue, cache, rate limits | Redis, Redis Streams                                                                                                          |
+| Platform                  | Kubernetes on kind, Helm, KEDA, Argo CD, Argo Rollouts, cert-manager, Chaos Mesh                                              |
+| Observability             | Prometheus, Grafana, OpenTelemetry                                                                                            |
+| Agents                    | LangGraph, LangChain (`langchain-anthropic`, `langchain-ollama`), Pydantic, Postgres checkpointer                             |
+| MCP                       | Official MCP SDKs for Go and Python                                                                                           |
+| Models for agents         | Claude Haiku 5.5 by default; Claude Sonnet 5.5 for comparison runs; Ollama locally and in nightly CI                          |
+| Testing                   | Go `testing`, pytest, k6, the existing benchmark, GitHub Actions                                                              |
+| Tooling                   | `uv`, Ruff and Pyright for new Python packages; `gofmt`, `go vet` and `golangci-lint` for Go; `make` targets for common tasks |
+
+## 13. Cost
+
+- **Infrastructure costs nothing.** Everything runs locally or in GitHub Actions on a public repository.
+- **One investigation** uses about 50K to 100K tokens: 1 to 5 cents on Claude Haiku 5.5 at $0.10 / $0.50 per 1M tokens.
+- **The weekly full run** of 18 scenarios costs about $1.
+- **Nightly CI and development** use Ollama.
+
+MCP tools return summaries, so prompts stay well under 100K tokens. Above that, Haiku 5.5 bills the whole request at five times the rate.
+
+## 14. Repository layout
+
+```text
+inferedge/
+  CLAUDE.md
+  README.md
+  Makefile
+  docker-compose.yml
+  docs/
+    design.md                      # this document
+    InferEdge_High_Level_Design.md # v1 as built
+    adr/
+    runbook.md
+  proto/                           # gRPC definitions shared by gateway and workers
+  gateway/                         # Go gateway
+  worker/                          # Python inference worker
+  models/registry.yaml
+  model/                           # export and parity scripts
+  autopilot/                       # LangGraph app: graph, nodes, schemas, prompts, menus
+  mcp/
+    prometheus-mcp/                # Go
+    k8s-mcp/                       # Go
+    bench-mcp/                     # Python
+    inferedge-mcp/                 # Python
+  bench/                           # benchmark harness, k6 scripts, reports/
+  evals/
+    scenarios/                     # YAML scenarios
+    harness/                       # runs scenarios and scores them
+    baseline/                      # scripted runbook
+  deploy/
+    k8s/                           # v1 manifests, kept until Helm replaces them
+    helm/inferedge/
+    chaos/                         # Chaos Mesh manifests
+    argo/                          # Argo CD apps and rollout analysis templates
+  tests/                           # cross-component integration tests
+```
+
+## 15. Build plan
+
+Each milestone ends with a measured gate. M1 to M3 are a complete platform project on their own.
+
+
+| #  | Milestone               | Done when                                                                                                                                                                                                                                                                       |
+| ---- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1 | Fix and measure         | All gaps in section 5 fixed; deadlines, per-lane admission and priority lanes; Redis Streams jobs; size limits; reproducible model artifacts; OpenTelemetry tracing; SLOs and burn-rate alerts; Go and Python tests in CI. **Gate:** before and after benchmark table published |
+| M2 | Adaptive platform       | Adaptive batcher; gRPC between gateway and workers; KEDA; model registry with reranker and small LLM; Helm chart; Argo CD and Argo Rollouts canaries; k6 in CI. **Gate:** adaptive batching matches or beats the best fixed setting at every load                               |
+| M3 | MCP servers             | Four servers with token-to-tool permissions, RBAC, NetworkPolicies, audit log and kill switch. **Gate:** tests show every write outside staging is refused at both the server and RBAC level                                                                                    |
+| M4 | Autopilot               | Graph, schemas, menus, judge checks, experiment, re-check, change and escalation steps, failure handling, checkpointing. **Gate:** one incident handled end to end on 3 platform faults                                                                                         |
+| M5 | Evaluate and publish    | 12 platform and 6 agent-system scenarios, runbook baseline, CI schedules. **Gate:** results table and a write-up that includes the failures                                                                                                                                     |
+| M6 | VerifiedRAG integration | VerifiedRAG uses InferEdge locally for embeddings and reranking. **Gate:** section 11                                                                                                                                                                                           |
+
+## 16. Decision log
+
+### ADR-1: No LLM in the request path
+
+Batching and admission decisions happen every few milliseconds; an LLM call takes seconds and costs money. Agents work only in the slow loop.
+
+### ADR-2: LLMs investigate and judge; code acts
+
+Experiment, re-check, change and escalation are deterministic steps driven by validated structured outputs. Every action the system can take is enumerable and testable.
+
+### ADR-3: Permissions in MCP servers and RBAC, not prompts
+
+A prompt can be ignored or injected; a ServiceAccount without `patch` rights on production cannot be. Server checks and RBAC each block production writes on their own.
+
+### ADR-4: Fixed hypothesis and fix menus
+
+Open-ended planning produces plans that were never tested. Menus bound the action space. **Cost:** novel failures can only be escalated, which is acceptable.
+
+### ADR-5: Redis Streams over a dedicated broker
+
+Redis is already in the system, and Streams provide consumer groups, acknowledgement and reclaiming. Kafka or RabbitMQ would add operational load with no need at this scale.
+
+### ADR-6: PR review as the production approval
+
+A pull request gives a reviewable diff, an audit trail, and enforcement through branch protection, with no custom approval UI.
+
+### ADR-7: Local first, cost under $10 a month
+
+Everything runs on kind and GitHub Actions; the only spend is LLM calls, kept low by summaries, the default cheap model, Ollama in nightly CI, and a weekly paid suite.
+
+### ADR-8: Keep the Go gateway and Python worker split
+
+Networking and admission suit Go; model execution suits Python's ML ecosystem. gRPC replaces JSON over HTTP between them in M2.
+
+## 17. Risks
+
+
+| Risk                                                             | Mitigation                                                                                      |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Autopilot doesn't beat the runbook                               | Narrow the menus; report the result and its causes either way                                   |
+| Development machine too small to show scaling                    | Report relative results (per-replica throughput, dilution) with the hardware stated             |
+| Scenarios too easy                                               | Two-fault and misleading-symptom scenarios                                                      |
+| Judge too agreeable                                              | Deterministic re-checks first; judge agreement measured against known causes                    |
+| GitHub Actions runners too small for kind, Chaos Mesh and Ollama | Smaller local model for nightly runs; move the heavy suite to the development machine if needed |
+| LLM cost creep                                                   | Summaries, budgets, weekly paid runs, spend limit                                               |
+| Scope                                                            | M1 to M3 stand alone; M6 waits for M5's gate                                                    |
+
+## 18. Open questions
+
+1. **Adaptive batching:** the section 7.4 rules versus a feedback controller. Decide from M2 benchmarks.
+2. **Small LLM:** which one gives acceptable tokens per second on the development machine's CPU.
+3. **Checkpointer database:** a Postgres pod in the `autopilot` namespace is assumed. Confirm memory headroom on the development machine.
+4. **Nightly CI feasibility:** whether the agent-system suite fits in a standard GitHub Actions runner's time and memory.

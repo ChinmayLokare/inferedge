@@ -1,0 +1,72 @@
+# Common tasks. Run `make help` for the list.
+# Works with GNU make on Linux (CI) and on Windows with Git Bash's sh.
+
+ifeq ($(OS),Windows_NT)
+PY := .venv/Scripts/python
+else
+PY := .venv/bin/python
+endif
+
+GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
+TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
+
+.PHONY: help dev model parity up down images deploy lint fmt typecheck test test-go test-py check bench
+
+help: ## List targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
+
+dev: ## Create .venv (Python 3.12) with worker, test, bench and model-tool dependencies
+	uv venv -p 3.12 --allow-existing .venv
+	uv pip install -p .venv -r worker/requirements-dev.txt -r bench/requirements.txt -r model/requirements.txt $(TORCH_INDEX)
+
+model: ## Export MiniLM to ONNX, then run the parity gate (fails on mismatch)
+	$(PY) model/export_onnx.py
+	$(PY) model/verify_parity.py
+
+parity: ## Run only the parity gate against the existing ONNX file
+	$(PY) model/verify_parity.py
+
+up: ## Start the local stack with Docker Compose (needs `make model` first)
+	docker compose up -d --build
+
+down: ## Stop the Docker Compose stack
+	docker compose down
+
+images: ## Build the images the Kubernetes manifests expect (needs `make model` first)
+	docker build -t inferedge-gateway:local gateway
+	docker build -t inferedge-worker:local -f worker/Dockerfile .
+
+deploy: images ## Deploy to the local Docker Desktop cluster only
+	@test "$$(kubectl config current-context)" = "docker-desktop" || { echo "Refusing: kubectl context is not docker-desktop"; exit 2; }
+	kubectl apply -f deploy/k8s/namespace.yaml
+	kubectl apply -f deploy/k8s/
+	kubectl rollout restart -n inferedge deploy/worker deploy/gateway
+	kubectl rollout status -n inferedge deploy/worker --timeout=240s
+
+lint: ## Lint and format-check Go and Python
+	cd gateway && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }
+	cd gateway && go vet ./...
+	cd gateway && golangci-lint run
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check .
+
+fmt: ## Format Go and Python in place
+	cd gateway && gofmt -w .
+	$(PY) -m ruff format .
+	$(PY) -m ruff check --fix .
+
+typecheck: ## Type check Python with Pyright (Go is checked by the compiler and go vet)
+	$(PY) -m pyright
+
+test-go: ## Go tests (Redis tests skip if Redis isn't on localhost:6379)
+	cd gateway && go test $(GO_TEST_FLAGS) ./...
+
+test-py: ## Python tests
+	$(PY) -m pytest
+
+test: test-go test-py ## All tests
+
+check: lint typecheck test ## Everything CI runs
+
+bench: ## Benchmark against local Kubernetes (needs: kubectl port-forward -n inferedge svc/prometheus 9091:9090)
+	$(PY) bench/benchmark.py

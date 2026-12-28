@@ -1,0 +1,81 @@
+import asyncio
+
+import pytest
+from batcher import DynamicBatcher
+
+from tests.conftest import FakeModel
+
+
+async def run_batcher(
+    model: FakeModel, texts: list[str], max_batch_size: int = 16, max_wait_ms: int = 50
+) -> list[dict]:
+    batcher = DynamicBatcher(model, max_batch_size=max_batch_size, max_wait_ms=max_wait_ms)  # type: ignore[arg-type]
+    await batcher.start()
+    try:
+        return await asyncio.gather(*(batcher.infer(t) for t in texts))
+    finally:
+        await batcher.stop()
+
+
+async def test_single_request_gets_its_own_embedding(fake_model):
+    [result] = await run_batcher(fake_model, ["pump"])
+
+    assert result["embedding"] == [4.0, 4.0, 4.0]
+    assert result["batch_size"] == 1
+    assert result["inference_ms"] >= 0
+    assert result["queue_wait_ms"] >= 0
+
+
+async def test_concurrent_requests_share_one_batch(fake_model):
+    texts = ["a", "bb", "ccc", "dddd", "eeeee"]
+    results = await run_batcher(fake_model, texts)
+
+    assert fake_model.batches == [texts]
+    assert [r["batch_size"] for r in results] == [5] * 5
+    # Each caller gets the row for its own text, not a neighbour's.
+    assert [r["embedding"][0] for r in results] == [1.0, 2.0, 3.0, 4.0, 5.0]
+
+
+@pytest.mark.parametrize(
+    ("count", "max_batch_size", "expected_sizes"),
+    [
+        (16, 16, [16]),
+        (20, 16, [16, 4]),
+        (5, 2, [2, 2, 1]),
+    ],
+)
+async def test_batches_never_exceed_max_size(fake_model, count, max_batch_size, expected_sizes):
+    await run_batcher(fake_model, [f"t{i}" for i in range(count)], max_batch_size=max_batch_size)
+
+    assert [len(b) for b in fake_model.batches] == expected_sizes
+
+
+async def test_model_error_reaches_every_caller_in_the_batch():
+    model = FakeModel(fail=True)
+
+    batcher = DynamicBatcher(model, max_batch_size=16, max_wait_ms=50)  # type: ignore[arg-type]
+    await batcher.start()
+    try:
+        results = await asyncio.gather(
+            *(batcher.infer(t) for t in ["a", "b", "c"]), return_exceptions=True
+        )
+    finally:
+        await batcher.stop()
+
+    assert len(results) == 3
+    assert all(isinstance(r, RuntimeError) for r in results)
+
+
+async def test_batcher_keeps_running_after_a_model_error():
+    model = FakeModel(fail=True)
+    batcher = DynamicBatcher(model, max_batch_size=4, max_wait_ms=10)  # type: ignore[arg-type]
+    await batcher.start()
+    try:
+        with pytest.raises(RuntimeError):
+            await batcher.infer("first")
+        model.fail = False
+        result = await batcher.infer("second")
+    finally:
+        await batcher.stop()
+
+    assert result["embedding"][0] == 6.0

@@ -1,0 +1,9 @@
+# Test and lint tools for the worker. Install with:
+#   uv pip install -r worker/requirements-dev.txt
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0
+httpx==0.29.0        # FastAPI TestClient
+fakeredis==2.42.0    # in-memory Redis for job tests
+ruff==0.17.8
+pyright==1.1.414

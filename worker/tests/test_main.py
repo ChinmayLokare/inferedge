@@ -1,0 +1,68 @@
+"""HTTP tests for the worker. TestClient is used without its context manager,
+so the startup hook (which loads the real model) does not run; the test sets
+the module globals directly instead."""
+
+import main
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.conftest import FakeModel
+
+
+@pytest.fixture
+def client(monkeypatch, fake_model):
+    monkeypatch.setattr(main, "model", fake_model)
+    monkeypatch.setattr(main, "batching_enabled", False)
+    monkeypatch.setattr(main, "batcher", None)
+    return TestClient(main.app)
+
+
+def test_infer_without_batching_returns_one_result_per_text(client, fake_model):
+    response = client.post("/infer", json={"texts": ["pump", "fan"]})
+
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert [r["embedding"][0] for r in results] == [4.0, 3.0]
+    assert all(r["batch_size"] == 1 and r["queue_wait_ms"] == 0.0 for r in results)
+    assert fake_model.batches == [["pump", "fan"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ({"texts": []}, 422),  # schema: at least one item
+        ({}, 422),  # schema: texts required
+        ({"texts": ["  ", ""]}, 400),  # only blank texts
+    ],
+)
+def test_infer_rejects_bad_input(client, body, status):
+    assert client.post("/infer", json=body).status_code == status
+
+
+def test_infer_strips_and_drops_blank_texts(client, fake_model):
+    response = client.post("/infer", json={"texts": ["  pump  ", "   "]})
+
+    assert response.status_code == 200
+    assert fake_model.batches == [["pump"]]
+
+
+def test_infer_returns_503_before_model_loads(monkeypatch):
+    monkeypatch.setattr(main, "model", None)
+
+    assert TestClient(main.app).post("/infer", json={"texts": ["x"]}).status_code == 503
+
+
+def test_infer_returns_503_when_batching_on_but_batcher_missing(monkeypatch):
+    monkeypatch.setattr(main, "model", FakeModel())
+    monkeypatch.setattr(main, "batching_enabled", True)
+    monkeypatch.setattr(main, "batcher", None)
+
+    assert TestClient(main.app).post("/infer", json={"texts": ["x"]}).status_code == 503
+
+
+def test_healthz_reports_state(client):
+    body = client.get("/healthz").json()
+
+    assert body["status"] == "ok"
+    assert body["model_loaded"] is True
+    assert body["batching_enabled"] is False

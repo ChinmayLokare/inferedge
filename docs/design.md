@@ -98,8 +98,8 @@ v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design
 | `BLPOP` queue with no acknowledgement                         | `worker/jobs.py`       | A worker crash loses the job, which shows `running` until its key expires      |
 | No request body size limit                                    | Gateway handlers       | One large request can exhaust memory                                           |
 | Model files not in git; tokenizer downloaded at startup       | `worker/model.py`      | A fresh clone can't start without running the export and reaching Hugging Face. **Fixed in M1 step 2**: tokenizer baked into the image, `models/registry.yaml` with pinned revision and checksums, worker starts with `--network none` |
-| Cache key has no model or version                             | `gateway/cache.go`     | Unsafe once more than one model or version is served                           |
-| Embeddings cached as JSON float64                             | `gateway/cache.go`     | About 5x larger than float32 bytes                                             |
+| Cache key has no model or version                             | `gateway/cache.go`     | Unsafe once more than one model or version is served. **Fixed in M1 step 3**: key is `cache:{model}:{version}:{hash}`, with the model and version reported by the worker |
+| Embeddings cached as JSON float64                             | `gateway/cache.go`     | 8,075 bytes for the running example versus 1,536 as float32 (5.3x). **Fixed in M1 step 3** |
 | `@app.on_event` startup hooks                                 | `worker/main.py`       | Deprecated in FastAPI; use a lifespan handler                                  |
 | No tests; `bench/cache.js`, `bench/inference.js` and `bench/corpus.json` are empty | Repo-wide | Changes can't be checked automatically. **Tests and CI fixed in M0**; the empty files remain |
 | No deadline or cancellation between gateway and worker        | `gateway/handlers.go`, `worker/` | After the gateway's 10 s timeout the worker still computes the answer; useful throughput collapses in some 50 RPS runs |
@@ -218,6 +218,8 @@ ttl    3600 s
 
 - **Normalization is per model.** Lowercasing is only valid for uncased models such as MiniLM. A cased model normalizes whitespace only.
 - **The model version is in the key,** so a rollout can never serve stale embeddings.
+- **The worker says which model and version it is.** Each `/infer` response carries `model`, `model_version` and `normalization` from the registry. The gateway keys reads on the last version a worker reported and writes on the version that produced the value, so gateway config can't drift from the model. Until the first response after a restart, reads are skipped (built in M1 step 3).
+- **Values are float32, and so are worker outputs.** The worker casts its embeddings to float32, so a cache hit returns exactly the same numbers as a miss.
 - **Embeddings only.** Rerank and generate are not cached in M2; a semantic cache for generation is an M2 experiment.
 
 ### 7.6 Reliable jobs on Redis Streams

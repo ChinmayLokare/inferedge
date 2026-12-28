@@ -8,6 +8,7 @@ data:
   REDIS_URL: "redis://redis:6379"
 
   CACHE_ENABLED: "true"
+  CACHE_TTL_SECONDS: "3600"
   BATCHING_ENABLED: "true"
 
   MAX_BATCH_SIZE: "16"

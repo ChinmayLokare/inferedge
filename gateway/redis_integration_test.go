@@ -26,33 +26,93 @@ func requireRedis(t *testing.T) {
 	}
 }
 
-func TestCacheRoundTripRedis(t *testing.T) {
+// postInference sends one request through the handler and decodes the reply.
+func postInference(t *testing.T, text string) InferenceResponse {
+	t.Helper()
+	body, _ := json.Marshal(InferenceRequest{Text: text})
+	req := httptest.NewRequest(http.MethodPost, "/v1/inference", strings.NewReader(string(body)))
+	rec := httptest.NewRecorder()
+	inferenceHandler(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+	}
+	var resp InferenceResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("bad response: %v", err)
+	}
+	return resp
+}
+
+func TestCacheMissThenHitRedis(t *testing.T) {
 	requireRedis(t)
 	ctx := context.Background()
-	text := "integration test " + newRequestID()
-	t.Cleanup(func() { redisClient.Del(ctx, cacheKey(text)) })
+	worker, calls := fakeWorker(t, 200, oneEmbedding)
+	t.Setenv("WORKER_URL", worker.URL)
+	t.Setenv("CACHE_ENABLED", "true")
+	t.Setenv("ADMISSION_QUEUE_SIZE", "10")
+	initAdmission()
+	initHTTP()
+	currentModel.Store(nil)
+	t.Cleanup(func() { currentModel.Store(nil) })
 
-	if _, hit, err := getCachedInference(ctx, text); err != nil || hit {
-		t.Fatalf("before set: hit=%v err=%v, want miss", hit, err)
+	text := "Pump pressure dropped below threshold " + newRequestID()
+	key, _ := cacheKey(testModel, text)
+	t.Cleanup(func() { redisClient.Del(ctx, key) })
+
+	miss := postInference(t, text)
+	if miss.CacheHit || *calls != 1 {
+		t.Fatalf("first call: hit=%v worker calls=%d, want miss and 1 call", miss.CacheHit, *calls)
 	}
 
-	want := CachedInference{Embedding: []float64{0.25, -0.5}, InferenceMS: 4.2}
-	if err := setCachedInference(ctx, text, want); err != nil {
-		t.Fatalf("set: %v", err)
+	// The value is float32 bytes under the model's own key.
+	raw, err := redisClient.Get(ctx, key).Bytes()
+	if err != nil || len(raw) != 3*4 {
+		t.Fatalf("stored value: %d bytes, err %v; want 12 bytes at %s", len(raw), err, key)
 	}
-
-	// Normalization means a differently spaced and cased copy hits too.
-	got, hit, err := getCachedInference(ctx, "  "+strings.ToUpper(text)+"  ")
-	if err != nil || !hit {
-		t.Fatalf("after set: hit=%v err=%v, want hit", hit, err)
-	}
-	if len(got.Embedding) != 2 || got.Embedding[1] != -0.5 || got.InferenceMS != 4.2 {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
-
-	ttl := redisClient.TTL(ctx, cacheKey(text)).Val()
-	if ttl <= 0 || ttl > time.Hour {
+	if ttl := redisClient.TTL(ctx, key).Val(); ttl <= 0 || ttl > time.Hour {
 		t.Errorf("TTL = %v, want (0, 1h]", ttl)
+	}
+
+	// Normalization: a differently cased and spaced copy hits.
+	hit := postInference(t, "  "+strings.ToUpper(text)+"  ")
+	if !hit.CacheHit || *calls != 1 {
+		t.Fatalf("second call: hit=%v worker calls=%d, want hit and still 1 call", hit.CacheHit, *calls)
+	}
+	if hit.InferenceMS != 0 {
+		t.Errorf("hit inference_ms = %v, want 0 (no inference ran)", hit.InferenceMS)
+	}
+	for i := range miss.Embedding {
+		if hit.Embedding[i] != miss.Embedding[i] {
+			t.Errorf("value %d: hit %v != miss %v", i, hit.Embedding[i], miss.Embedding[i])
+		}
+	}
+}
+
+func TestCacheIgnoresOtherModelVersionRedis(t *testing.T) {
+	requireRedis(t)
+	ctx := context.Background()
+
+	text := "pump pressure " + newRequestID()
+	oldKey, _ := cacheKey(testModel, text)
+	t.Cleanup(func() { redisClient.Del(ctx, oldKey) })
+	if err := setCachedEmbedding(ctx, oldKey, []float64{1, 2, 3}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	// Workers now report v2: the v1 entry must not be served.
+	v2 := testModel
+	v2.Version = "v2"
+	currentModel.Store(&v2)
+	t.Cleanup(func() { currentModel.Store(nil) })
+
+	if _, hit := lookupCache(ctx, text); hit {
+		t.Error("lookup under v2 returned the v1 entry")
+	}
+
+	currentModel.Store(&testModel)
+	if got, hit := lookupCache(ctx, text); !hit || len(got) != 3 || got[2] != 3 {
+		t.Errorf("lookup under v1: hit=%v got=%v, want the seeded entry", hit, got)
 	}
 }
 

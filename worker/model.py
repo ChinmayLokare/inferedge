@@ -65,4 +65,6 @@ class EmbeddingModel:
 
         embeddings = self._mean_pool(outputs[0], encoded["attention_mask"])
 
-        return self._normalize(embeddings)
+        # The model computes in float32; pooling upcasts to float64. Return
+        # float32 so a cache hit (stored as float32) equals a miss exactly.
+        return self._normalize(embeddings).astype(np.float32)

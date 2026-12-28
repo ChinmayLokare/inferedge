@@ -27,6 +27,14 @@ def test_infer_without_batching_returns_one_result_per_text(client, fake_model):
     assert fake_model.batches == [["pump", "fan"]]
 
 
+def test_infer_reports_the_model_that_served_it(client):
+    body = client.post("/infer", json={"texts": ["pump"]}).json()
+
+    assert body["model"] == "fake-model"
+    assert body["model_version"] == "2000-01-01"
+    assert body["normalization"] == "lowercase_collapse_whitespace"
+
+
 @pytest.mark.parametrize(
     ("body", "status"),
     [

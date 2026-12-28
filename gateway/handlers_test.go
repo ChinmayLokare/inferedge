@@ -27,7 +27,8 @@ func fakeWorker(t *testing.T, status int, body string) (*httptest.Server, *int) 
 	return server, &calls
 }
 
-const oneEmbedding = `{"results":[{"embedding":[0.1,0.2,0.3],"batch_size":1,"inference_ms":5.5,"queue_wait_ms":0.1}]}`
+const oneEmbedding = `{"results":[{"embedding":[0.25,-0.5,0.125],"batch_size":1,"inference_ms":5.5,"queue_wait_ms":0.1}],` +
+	`"model":"test-model","model_version":"v1","normalization":"lowercase_collapse_whitespace"}`
 
 func TestInferenceHandler(t *testing.T) {
 	tests := []struct {

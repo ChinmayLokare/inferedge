@@ -30,6 +30,10 @@ class SingleInferenceResult(BaseModel):
 
 class InferenceResponse(BaseModel):
     results: list[SingleInferenceResult]
+    # The model that served the request. The gateway keys its cache on these.
+    model: str
+    model_version: str
+    normalization: str
 
 
 model: EmbeddingModel | None = None
@@ -185,7 +189,12 @@ async def infer(request: InferenceRequest):
             for index in range(len(cleaned_texts))
         ]
 
-    return InferenceResponse(results=[SingleInferenceResult(**result) for result in results])
+    return InferenceResponse(
+        results=[SingleInferenceResult(**result) for result in results],
+        model=model.entry.name,
+        model_version=model.entry.version,
+        normalization=model.entry.normalization,
+    )
 
 
 @app.get("/metrics")

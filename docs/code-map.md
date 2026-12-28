@@ -38,7 +38,7 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 |---|---|---|
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/inference`, `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `tryAcquireAdmission`, `releaseAdmission`, `writeJSON`, `writeJSONError` | `ErrorResponse`, `admissionSlots` (buffered channel, size `ADMISSION_QUEUE_SIZE`, default 500) |
-| [cache.go](../gateway/cache.go) | `initRedis`, `normalizeText`, `cacheKey`, `getCachedInference`, `setCachedInference` | `CachedInference`, `redisClient` |
+| [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
 | [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
 | [handlers.go](../gateway/handlers.go) | `inferenceHandler` | `InferenceRequest`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `InferenceResponse` |
 | [jobs.go](../gateway/jobs.go) | `createJobHandler`, `getJobHandler`, `newRequestID` | `JobRequest`, `JobCreateResponse`, `JobStatusResponse`, `QueueJob` |
@@ -133,10 +133,10 @@ sequenceDiagram
     alt no free slot
         G-->>C: 503 server is busy
     end
-    G->>R: GET cache:{sha256(normalize(text))}
+    G->>R: GET cache:{model}:{version}:{sha256(normalize(text))}<br/>(skipped until a worker has reported its model)
     alt hit
-        R-->>G: JSON embedding
-        G-->>C: 200, cache_hit=true
+        R-->>G: float32 bytes
+        G-->>C: 200, cache_hit=true, inference_ms=0
     else miss
         G->>W: POST /infer {"texts": [text]} (shared workerClient, 10 s timeout)
         alt BATCHING_ENABLED
@@ -145,8 +145,9 @@ sequenceDiagram
         else
             W->>M: encode(texts) in a thread
         end
-        W-->>G: {"results": [...]}
-        G->>R: SET cache:..., TTL 1 h
+        W-->>G: {"results": [...], "model", "model_version", "normalization"}
+        G->>G: currentModel = what the worker reported
+        G->>R: SET cache:{model}:{version}:..., TTL CACHE_TTL_SECONDS
         G-->>C: 200, cache_hit=false
     end
 ```
@@ -185,11 +186,11 @@ The Autopilot incident flow (alert → planner → workers → judge → experim
 
 | Key | Type | Written by | Read by | TTL | Contents |
 |---|---|---|---|---|---|
-| `cache:{sha256(normalized text)}` | string | gateway | gateway | 1 h | JSON `{"embedding": [float64 x 384], "inference_ms"}` |
+| `cache:{model}:{version}:{sha256(normalized text)}` | string | gateway | gateway | `CACHE_TTL_SECONDS` (1 h) | float32 little-endian bytes, 384 x 4 = 1,536 bytes |
 | `job:{id}` | hash | gateway (create), worker (update) | gateway | 1 h | `status` (queued, running, completed, failed), `created_at`, `result` (JSON), `error` |
 | `jobs:queue` | list | gateway `RPUSH` | worker `BLPOP` | none | JSON `{"job_id", "text"}` |
 
-Normalization is trim, lowercase and collapse whitespace. The key has no model or version yet (design.md section 5).
+The model name, version and normalization rule come from the worker's `/infer` response (from `models/registry.yaml`), not from gateway config, so the key always names the model that produced the value. Normalization rules: `lowercase_collapse_whitespace` (MiniLM) and `collapse_whitespace` (cased models); the same table is in `gateway/cache.go` and `worker/registry.py`.
 
 ### Prometheus metrics
 
@@ -198,6 +199,8 @@ Normalization is trim, lowercase and collapse whitespace. The key has no model o
 | gateway | `http_requests_total` | counter | `route`, `status` |
 | gateway | `http_request_duration_seconds` | histogram | `route` |
 | gateway | `cache_hits_total`, `cache_misses_total` | counter | none |
+| gateway | `inferedge_cache_skipped_total` | counter | `reason` (`model_unknown`, `bad_model_info`) |
+| gateway | `inferedge_cache_errors_total` | counter | `op` (`get`, `set`) |
 | gateway | `admission_rejected_total` | counter | none |
 | gateway | `async_jobs_queued_total` | counter | none |
 | worker | `inference_requests_total` | counter | none |

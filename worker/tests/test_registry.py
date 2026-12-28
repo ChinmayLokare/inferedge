@@ -11,7 +11,13 @@ ONNX_BYTES = b"fake onnx graph"
 DATA_BYTES = b"fake weights" * 100
 
 
-def write_registry(root: Path, onnx_sha: str, data_sha: str, name: str = "tiny") -> Path:
+def write_registry(
+    root: Path,
+    onnx_sha: str,
+    data_sha: str,
+    name: str = "tiny",
+    normalization: str = "lowercase_collapse_whitespace",
+) -> Path:
     path = root / "models" / "registry.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -21,6 +27,7 @@ def write_registry(root: Path, onnx_sha: str, data_sha: str, name: str = "tiny")
     task: embed
     runtime: onnxruntime
     dim: 8
+    normalization: {normalization}
     artifacts:
       onnx: {{path: m/x.onnx, sha256: {onnx_sha}}}
       onnx_data: {{path: m/x.onnx.data, sha256: {data_sha}}}
@@ -58,6 +65,7 @@ def test_load_entry_resolves_paths_against_root(artifacts):
 
     assert entry.version == "2000-01-01"
     assert entry.dim == 8
+    assert entry.normalization == "lowercase_collapse_whitespace"
     assert entry.onnx_path == artifacts / "m" / "x.onnx"
     assert entry.tokenizer_dir == artifacts / "m" / "tok"
 
@@ -128,3 +136,15 @@ def test_checksum_must_be_quoted_hex(artifacts, bad):
 
     with pytest.raises(RegistryError, match="64-character hex"):
         load_entry(registry, "tiny", artifacts)
+
+
+@pytest.mark.parametrize("rule", ["stem_words", "", "null"])
+def test_unknown_normalization_is_an_error(artifacts, rule):
+    path = write_registry(
+        artifacts,
+        hashlib.sha256(ONNX_BYTES).hexdigest(),
+        hashlib.sha256(DATA_BYTES).hexdigest(),
+        normalization=rule,
+    )
+    with pytest.raises(RegistryError, match="normalization"):
+        load_entry(path, "tiny", artifacts)

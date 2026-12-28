@@ -7,7 +7,7 @@ COPY . .
 
 RUN CGO_ENABLED=0 GOOS=linux go build -o gateway .
 
-FROM alpine:latest
+FROM alpine:3.25.1
 
 WORKDIR /app
 

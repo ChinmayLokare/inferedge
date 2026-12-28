@@ -14,12 +14,24 @@ CHUNK_BYTES = 1 << 20
 
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
+# Text normalization rules for cache keys. The gateway has the same table
+# (gateway/cache.go `normalizers`); add a rule to both or the cache skips it.
+NORMALIZATIONS = frozenset({"lowercase_collapse_whitespace", "collapse_whitespace"})
+
 
 def _checksum(value: object, where: str) -> str:
     # YAML turns an unquoted all-digit checksum into an int, so insist on text.
     if not isinstance(value, str) or not SHA256_HEX.fullmatch(value):
         raise RegistryError(f"{where}: sha256 must be a quoted 64-character hex string")
     return value
+
+
+def _normalization(value: object, name: str) -> str:
+    if value not in NORMALIZATIONS:
+        raise RegistryError(
+            f"{name}: normalization must be one of {sorted(NORMALIZATIONS)}, got {value!r}"
+        )
+    return str(value)
 
 
 class RegistryError(Exception):
@@ -32,6 +44,7 @@ class ModelEntry:
     version: str
     task: str
     dim: int
+    normalization: str
     onnx_path: Path
     onnx_sha256: str
     onnx_data_path: Path
@@ -64,6 +77,7 @@ def load_entry(registry_path: Path, name: str, root: Path) -> ModelEntry:
                 version=str(raw["version"]),
                 task=raw["task"],
                 dim=int(raw["dim"]),
+                normalization=_normalization(raw["normalization"], name),
                 onnx_path=root / artifacts["onnx"]["path"],
                 onnx_sha256=_checksum(artifacts["onnx"]["sha256"], f"{name}.onnx"),
                 onnx_data_path=root / artifacts["onnx_data"]["path"],

@@ -24,3 +24,20 @@
 - **Cause:** YAML reads an unquoted all-digit value (`000…0`) as the integer `0`. A real SHA-256 that happened to be all digits, or looked like `1e5…`, would silently become a number.
 - **Fix:** checksums must be quoted 64-character hex strings. [worker/registry.py](../worker/registry.py) rejects anything else, [model/registry_tool.py](../model/registry_tool.py) writes them quoted, and a test covers `"0"*64`, `"123"`, non-hex and `PLACEHOLDER`.
 - **Result:** the test found the bug before it ever reached the worker.
+
+### Problem 5: A float32 cache would have changed the numbers on a hit 🎯
+- **Symptom:** while planning the float32 cache (step 3), the worker turned out to return float64 embeddings. The first value for our sentence was `-0.05241018128356382`; stored as float32 it would come back as `-0.05241018161177635`.
+- **Cause:** ONNX Runtime computes in float32, but the mean-pooling step multiplies by an int64 mask, and numpy upcasts the result to float64. The extra digits are not real precision.
+- **Fix:** the worker casts its output to float32 ([worker/model.py](../worker/model.py)), so a miss and a hit return identical numbers. The worker's output is still within 0.00000013 of PyTorch (parity threshold 0.0001).
+- **Result:** an integration test sends our sentence twice through the gateway with a real Redis and checks every value of the hit equals the miss. On the cluster, both return `-0.05241018161177635`.
+
+### Problem 6: Where should the gateway get the model version? 🧭
+- **Symptom:** the new key `cache:{model}:{version}:{hash}` needs the version before the gateway calls the worker, but only the worker knows which model it loaded.
+- **Options:** (a) put `MODEL_VERSION` in the gateway's ConfigMap, (b) bake `models/registry.yaml` into the gateway image, (c) have the worker report it. With (a) or (b), a gateway that is one version behind the workers would keep serving embeddings cached for the old model, the exact bug the version is there to prevent.
+- **Fix:** (c). Every `/infer` response carries `model`, `model_version` and `normalization`. The gateway writes under the version that produced the value and reads under the last version a worker reported. Before the first response after a restart, reads are skipped (`inferedge_cache_skipped_total{reason="model_unknown"}`). An unknown normalization rule, or an old worker that reports nothing, means no caching rather than a wrong key.
+- **Result:** a test stores a v1 entry, switches the reported version to v2 and checks the v1 entry is not served. Removing the version from the key makes three tests fail (checked by mutation).
+
+### Problem 7: The parity check doesn't run the worker's own code (open)
+- **Symptom:** after step 3 changed the worker's output to float32, `make parity` still passed, but it would have passed whatever the worker did.
+- **Cause:** [model/verify_parity.py](../model/verify_parity.py) has its own copy of mean pooling and normalization instead of calling `EmbeddingModel.encode`.
+- **Fix (planned):** make the parity check call the worker's `encode`, so the gate tests what is served. Checked by hand for step 3: max difference from PyTorch 0.00000013.

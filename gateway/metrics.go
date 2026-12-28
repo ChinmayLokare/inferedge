@@ -48,6 +48,23 @@ var (
 		},
 	)
 
+	// New in M1 step 3; new metrics get the inferedge_ prefix.
+	cacheSkippedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "inferedge_cache_skipped_total",
+			Help: "Cache lookups or writes skipped because the model info was unknown or invalid",
+		},
+		[]string{"reason"},
+	)
+
+	cacheErrorsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "inferedge_cache_errors_total",
+			Help: "Redis errors or bad cached values, by operation (get, set)",
+		},
+		[]string{"op"},
+	)
+
 	asyncJobsQueuedTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Name: "async_jobs_queued_total",
@@ -64,6 +81,8 @@ func initMetrics() {
 		cacheMissesTotal,
 		admissionRejectedTotal,
 		asyncJobsQueuedTotal,
+		cacheSkippedTotal,
+		cacheErrorsTotal,
 	)
 }
 

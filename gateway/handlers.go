@@ -26,6 +26,11 @@ type WorkerResult struct {
 
 type WorkerResponse struct {
 	Results []WorkerResult `json:"results"`
+
+	// The model that served the request, from the worker's registry entry.
+	Model         string `json:"model"`
+	ModelVersion  string `json:"model_version"`
+	Normalization string `json:"normalization"`
 }
 
 type InferenceResponse struct {
@@ -87,18 +92,16 @@ func inferenceHandler(
 	) != "false"
 
 	if cacheEnabled {
-		cached, hit, err := getCachedInference(
-			ctx,
-			request.Text,
-		)
+		embedding, hit := lookupCache(ctx, request.Text)
 
-		if err == nil && hit {
+		if hit {
 			cacheHitsTotal.Inc()
 
+			// No inference ran for a hit, so inference_ms is 0.
 			response := InferenceResponse{
 				RequestID:   newRequestID(),
-				Embedding:   cached.Embedding,
-				InferenceMS: cached.InferenceMS,
+				Embedding:   embedding,
+				InferenceMS: 0,
 				CacheHit:    true,
 			}
 
@@ -212,15 +215,15 @@ func inferenceHandler(
 
 	result := workerResponse.Results[0]
 
+	served := modelInfo{
+		Name:          workerResponse.Model,
+		Version:       workerResponse.ModelVersion,
+		Normalization: workerResponse.Normalization,
+	}
+	currentModel.Store(&served)
+
 	if cacheEnabled {
-		_ = setCachedInference(
-			ctx,
-			request.Text,
-			CachedInference{
-				Embedding:   result.Embedding,
-				InferenceMS: result.InferenceMS,
-			},
-		)
+		storeCache(ctx, served, request.Text, result.Embedding)
 	}
 
 	response := InferenceResponse{

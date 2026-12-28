@@ -9,6 +9,21 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from registry import ModelEntry  # noqa: E402  (needs the sys.path line above)
+
+FAKE_ENTRY = ModelEntry(
+    name="fake-model",
+    version="2000-01-01",
+    task="embed",
+    dim=3,
+    normalization="lowercase_collapse_whitespace",
+    onnx_path=Path("fake.onnx"),
+    onnx_sha256="0" * 64,
+    onnx_data_path=Path("fake.onnx.data"),
+    onnx_data_sha256="0" * 64,
+    tokenizer_dir=Path("fake-tokenizer"),
+)
+
 
 class FakeModel:
     """Stands in for EmbeddingModel. Records each batch it was given."""
@@ -17,6 +32,7 @@ class FakeModel:
         self.dim = dim
         self.fail = fail
         self.batches: list[list[str]] = []
+        self.entry = FAKE_ENTRY
 
     def encode(self, texts: list[str]) -> np.ndarray:
         self.batches.append(list(texts))

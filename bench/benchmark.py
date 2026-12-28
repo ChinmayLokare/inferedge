@@ -923,8 +923,8 @@ def optional_output(command: list[str]) -> str:
         return "unknown"
 
 
-def prepare_run_dir() -> None:
-    """Point the output files at bench/reports/<date>-<commit>[-dirty]-r<n>/."""
+def prepare_run_dir(label: str = "") -> None:
+    """Point the output files at bench/reports/<date>-<commit>[-dirty][-label]-r<n>/."""
     global RUN_DIR, RESULTS_CSV, SUMMARY_FILE, MACHINE_FILE
 
     if DEPLOYED_COMMIT:
@@ -936,6 +936,9 @@ def prepare_run_dir() -> None:
 
         if dirty and dirty != "unknown":
             name += "-dirty"
+
+    if label:
+        name += f"-{label}"
 
     repeat = 1
     while (REPORTS_DIR / f"{name}-r{repeat}").exists():

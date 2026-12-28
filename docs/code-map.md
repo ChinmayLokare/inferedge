@@ -1,0 +1,238 @@
+# Code map
+
+How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
+
+Last checked against the code: 2026-12-27 (M0, branch `m0-baseline`).
+
+## 1. Services and their dependencies
+
+```mermaid
+flowchart LR
+    client["Client / bench/benchmark.py"] -->|HTTP| ingress["NGINX Ingress<br/>inferedge.local"]
+    ingress --> gw["gateway (Go)<br/>:8080"]
+    gw -->|"POST /infer (JSON)"| wk["worker (Python, FastAPI)<br/>:8000"]
+    gw -->|"cache:*, job:*, RPUSH jobs:queue"| redis[("Redis 7.4")]
+    wk -->|"BLPOP jobs:queue, job:*"| redis
+    prom["Prometheus 3.17"] -->|scrape /metrics| gw
+    prom -->|scrape /metrics| wk
+    wk --> onnx["minilm.onnx<br/>(from make model)"]
+    wk -.->|tokenizer download at startup| hf["Hugging Face Hub"]
+
+    subgraph planned["planned (M2 to M4)"]
+        grpc["gRPC gateway to worker"]
+        mcp["MCP servers:<br/>prometheus, k8s, bench, inferedge"]
+        ap["Autopilot (LangGraph)"]
+    end
+    ap -.-> mcp
+    mcp -.-> prom
+    gw -.-> grpc
+```
+
+## 2. Modules and their public pieces
+
+There are no Go interfaces and no Python Protocols yet. Both services use package-level globals (`redisClient`, `admissionSlots` in Go; `model`, `batcher`, `job_processor` in Python).
+
+### gateway/ (Go, package `main`)
+
+| File | Functions | Types and globals |
+|---|---|---|
+| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/inference`, `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
+| [admission.go](../gateway/admission.go) | `initAdmission`, `tryAcquireAdmission`, `releaseAdmission`, `writeJSON`, `writeJSONError` | `ErrorResponse`, `admissionSlots` (buffered channel, size `ADMISSION_QUEUE_SIZE`, default 500) |
+| [cache.go](../gateway/cache.go) | `initRedis`, `normalizeText`, `cacheKey`, `getCachedInference`, `setCachedInference` | `CachedInference`, `redisClient` |
+| [handlers.go](../gateway/handlers.go) | `inferenceHandler` | `InferenceRequest`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `InferenceResponse` |
+| [jobs.go](../gateway/jobs.go) | `createJobHandler`, `getJobHandler`, `newRequestID` | `JobRequest`, `JobCreateResponse`, `JobStatusResponse`, `QueueJob` |
+| [metrics.go](../gateway/metrics.go) | `initMetrics`, `metricsMiddleware`, `metricsHandler` | `statusRecorder`, metric vars (section 4) |
+
+### worker/ (Python 3.12)
+
+```mermaid
+classDiagram
+    class main {
+        app: FastAPI
+        model: EmbeddingModel or None
+        batcher: DynamicBatcher or None
+        job_processor: JobProcessor or None
+        batching_enabled: bool
+        startup_event()
+        shutdown_event()
+        health()
+        infer(request)
+        metrics()
+    }
+    class EmbeddingModel {
+        tokenizer
+        session: ort.InferenceSession
+        encode(texts) ndarray
+    }
+    class DynamicBatcher {
+        max_batch_size: int
+        max_wait_seconds: float
+        queue: asyncio.Queue~BatchItem~
+        start()
+        stop()
+        infer(text) dict
+    }
+    class BatchItem {
+        text: str
+        future: asyncio.Future
+        enqueued_at: float
+    }
+    class JobProcessor {
+        redis
+        start()
+        stop()
+    }
+    main --> EmbeddingModel
+    main --> DynamicBatcher
+    main --> JobProcessor
+    DynamicBatcher --> EmbeddingModel
+    DynamicBatcher --> BatchItem
+    JobProcessor --> EmbeddingModel : encode directly, no batcher
+```
+
+| File | What it holds |
+|---|---|
+| [main.py](../worker/main.py) | FastAPI app; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
+| [model.py](../worker/model.py) | `EmbeddingModel`, `MODEL_NAME`, `ONNX_PATH` |
+| [batcher.py](../worker/batcher.py) | `DynamicBatcher`, `BatchItem` |
+| [jobs.py](../worker/jobs.py) | `JobProcessor` |
+| [metrics.py](../worker/metrics.py) | Prometheus metric objects (section 4) |
+| [tests/](../worker/tests/) | `conftest.FakeModel`; tests for the batcher, HTTP endpoints and jobs |
+
+### model/, bench/
+
+| File | Entry points |
+|---|---|
+| [model/export_onnx.py](../model/export_onnx.py) | `main()`: writes `model/minilm.onnx` and `minilm.onnx.data` |
+| [model/verify_parity.py](../model/verify_parity.py) | `main() -> int`: PyTorch vs ONNX, thresholds from [model/parity.toml](../model/parity.toml), exit 1 on failure |
+| [model/test_onnx.py](../model/test_onnx.py), [model/baseline_pytorch.py](../model/baseline_pytorch.py) | Manual timing scripts |
+| [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` |
+| [bench/aggregate.py](../bench/aggregate.py) | `aggregate(run_dirs)`: median and min-to-max over repeat runs |
+
+## 3. User-facing flows
+
+### Synchronous inference (`POST /v1/inference`)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as gateway inferenceHandler
+    participant R as Redis
+    participant W as worker /infer
+    participant B as DynamicBatcher
+    participant M as EmbeddingModel
+
+    C->>G: {"text": "..."}
+    G->>G: validate (405/400)
+    G->>G: tryAcquireAdmission()
+    alt no free slot
+        G-->>C: 503 server is busy
+    end
+    G->>R: GET cache:{sha256(normalize(text))}
+    alt hit
+        R-->>G: JSON embedding
+        G-->>C: 200, cache_hit=true
+    else miss
+        G->>W: POST /infer {"texts": [text]} (new http.Client, 10 s timeout)
+        alt BATCHING_ENABLED
+            W->>B: infer(text), waits on a Future
+            B->>M: encode(batch) once 16 items or 10 ms
+        else
+            W->>M: encode(texts) in a thread
+        end
+        W-->>G: {"results": [...]}
+        G->>R: SET cache:..., TTL 1 h
+        G-->>C: 200, cache_hit=false
+    end
+```
+
+When the worker takes longer than 10 s, the gateway returns `502` but the worker keeps computing. This is v1's main overload problem ([bench/reports/baseline-v1.md](../bench/reports/baseline-v1.md)).
+
+### Async jobs (`POST /v1/jobs`, `GET /v1/jobs/{id}`)
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as gateway
+    participant R as Redis
+    participant J as worker JobProcessor
+
+    C->>G: POST /v1/jobs {"text": "..."}
+    G->>R: HSET job:{id} status=queued; EXPIRE 1 h
+    G->>R: RPUSH jobs:queue {"job_id", "text"}
+    G-->>C: 202 {"job_id", "status": "queued"}
+    J->>R: BLPOP jobs:queue (no acknowledgement)
+    J->>R: HSET status=running
+    J->>J: model.encode([text]) directly
+    J->>R: HSET status=completed, result=JSON; EXPIRE 1 h
+    C->>G: GET /v1/jobs/{id}
+    G->>R: HGETALL job:{id}
+    G-->>C: 200 status/result, or 404
+```
+
+### Planned (not built)
+
+The Autopilot incident flow (alert → planner → workers → judge → experiment → PR) is in [design.md section 8.1](design.md#81-graph).
+
+## 4. Data layout
+
+### Redis
+
+| Key | Type | Written by | Read by | TTL | Contents |
+|---|---|---|---|---|---|
+| `cache:{sha256(normalized text)}` | string | gateway | gateway | 1 h | JSON `{"embedding": [float64 x 384], "inference_ms"}` |
+| `job:{id}` | hash | gateway (create), worker (update) | gateway | 1 h | `status` (queued, running, completed, failed), `created_at`, `result` (JSON), `error` |
+| `jobs:queue` | list | gateway `RPUSH` | worker `BLPOP` | none | JSON `{"job_id", "text"}` |
+
+Normalization is trim, lowercase and collapse whitespace. The key has no model or version yet (design.md section 5).
+
+### Prometheus metrics
+
+| Service | Metric | Type | Labels |
+|---|---|---|---|
+| gateway | `http_requests_total` | counter | `route`, `status` |
+| gateway | `http_request_duration_seconds` | histogram | `route` |
+| gateway | `cache_hits_total`, `cache_misses_total` | counter | none |
+| gateway | `admission_rejected_total` | counter | none |
+| gateway | `async_jobs_queued_total` | counter | none |
+| worker | `inference_requests_total` | counter | none |
+| worker | `inference_duration_seconds` | histogram | none |
+| worker | `inference_batch_size` | histogram (buckets 1, 2, 4, 8, 12, 16) | none |
+| worker | `inference_batch_wait_seconds` | histogram | none |
+| worker | `inference_queue_depth` | gauge | none |
+
+### Kubernetes (Docker Desktop, [deploy/k8s/](../deploy/k8s/))
+
+```mermaid
+flowchart TB
+    subgraph ns_ing["namespace ingress-nginx (controller-v1.15.1, applied from upstream URL)"]
+        ctrl["ingress-nginx-controller<br/>LoadBalancer localhost:80"]
+    end
+    subgraph ns["namespace inferedge"]
+        ing["Ingress inferedge-ingress<br/>host inferedge.local"] --> sgw["Service gateway :8080"]
+        sgw --> dgw["Deployment gateway<br/>image inferedge-gateway:local<br/>cpu 100m to 500m"]
+        dgw --> swk["Service worker :8000"]
+        swk --> dwk["Deployment worker<br/>image inferedge-worker:local<br/>cpu 250m to 1500m, mem 512Mi to 2Gi"]
+        dgw --> sr["Service redis :6379"] --> dr["Deployment redis"]
+        dwk --> sr
+        dp["Deployment prometheus"] --> cmp["ConfigMap prometheus-config"]
+        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>ADMISSION_QUEUE_SIZE, URLs"]
+        cm -.envFrom.-> dgw
+        cm -.envFrom.-> dwk
+    end
+    ctrl --> ing
+```
+
+- **RBAC:** none defined. All pods use the namespace's `default` ServiceAccount. Per-role ServiceAccounts arrive with the MCP servers in M3.
+- **Changed at runtime by:** `bench/benchmark.py`, which patches `BATCHING_ENABLED` in `inferedge-config`, restarts the worker, and restores `true` at the end.
+
+## Keep this map current
+
+Update this file **in the same change** whenever you:
+
+- [ ] add, rename or remove a module, public function, type or interface
+- [ ] change dependencies between services
+- [ ] add or change a user-facing flow (endpoint, batching path, job path, Autopilot path)
+- [ ] change a data layout (Redis keys or streams, metrics, Kubernetes objects, RBAC)
+
+**A change is not done until this map matches the code.**

@@ -72,7 +72,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 | Milestone | Status |
 |---|---|
 | M0 Baseline and skeleton | ✅ done 2026-12-27 on `m0-baseline` (CI green; not yet merged to `main`) |
-| M1 Fix and measure | next: plan awaiting approval |
+| M1 Fix and measure | 🚧 in progress (step 1 `m1-hygiene`) |
 | M2 to M6 | not started |
 
 - **Deployed:** v1 on local Docker Desktop Kubernetes (namespace `inferedge`), ingress-nginx controller-v1.15.1.
@@ -83,6 +83,9 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-27: GNU make on Windows (winget `ezwinports.make`) so `make` targets match CI.
 - 2026-12-27: baselines use 3 repeat runs with median and range, after two identical runs differed 2.6x at 50 RPS.
 - 2026-12-27: v1's old benchmark numbers kept in `bench/reports/v1-historical/`, labelled as having no commit or hardware recorded.
+- 2026-12-27: M1 plan approved (11 steps, one branch and PR each; see design.md section 15 and the M1 interview doc when written).
+- 2026-12-27: keep v1 metric names; only new metrics get the `inferedge_` prefix (baseline queries keep working).
+- 2026-12-27: tracing backend is Jaeger all-in-one (one local pod, lowest memory).
 
 ## 5. Commands
 

@@ -106,7 +106,7 @@ v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design
 | Benchmark percentiles excluded failed requests                | `bench/benchmark.py`   | v1's p95 hid failures (36–80% of requests in its 50 and 100 RPS runs). **Fixed in M0** (`error_rate`, `p95_all_ms`)      |
 | Model tools had no dependency list; parity check couldn't fail | `model/`              | A fresh clone couldn't export. **Fixed in M0** (`model/requirements.txt`, `parity.toml`, exit codes) |
 | Compose variables had no defaults; versions unpinned          | `docker-compose.yml`, requirements, images | Blank config without `.env`; builds drift. **Fixed in M0**              |
-| v1 metric names have no `inferedge_` prefix                   | `gateway/metrics.go`, `worker/metrics.py` | Mixed naming once the section 7.10 metrics are added (open question 5) |
+| v1 metric names have no `inferedge_` prefix                   | `gateway/metrics.go`, `worker/metrics.py` | Kept by decision (open question 5); new metrics are prefixed |
 
 ## 6. Architecture
 
@@ -643,7 +643,7 @@ M6 starts only after M5's gate. VerifiedRAG becomes an ordinary API-key client, 
 | Queue, cache, rate limits | Redis, Redis Streams | Already deployed; Streams add acknowledgement and reclaiming (ADR-5) |
 | Platform | Kubernetes on kind or Docker Desktop, Helm, KEDA, Argo CD, Argo Rollouts, cert-manager, Chaos Mesh | Local and free (ADR-7); each tool is the common open-source choice for its job |
 | Ingress | ingress-nginx for v1 | Already used; upstream is retired (last release 2026-03-19), so M2 picks a replacement (risks) |
-| Observability | Prometheus, Grafana, OpenTelemetry | Already deployed; OpenTelemetry is vendor-neutral tracing |
+| Observability | Prometheus, Grafana, OpenTelemetry, Jaeger all-in-one | Already deployed; OpenTelemetry is vendor-neutral tracing; Jaeger all-in-one is one small local pod (decided 2026-12-27) |
 | Agents | LangGraph, LangChain (`langchain-anthropic`, `langchain-ollama`), Pydantic, Postgres checkpointer | `Send` fan-out, reducers, checkpoints and `interrupt` match the graph in 8.1 |
 | MCP | Official MCP SDKs for Go and Python | Maintained reference implementations |
 | Models for agents | Claude Haiku 5.5 by default; Claude Sonnet 5.6 for comparison runs; Ollama locally and in nightly CI | Lowest cost that can plan and judge; Ollama keeps tests and CI free |
@@ -772,7 +772,7 @@ Networking and admission suit Go; model execution suits Python's ML ecosystem. g
 2. **Small LLM:** which one gives acceptable tokens per second on the development machine's CPU.
 3. **Checkpointer database:** a Postgres pod in the `autopilot` namespace is assumed. Confirm memory headroom on the development machine.
 4. **Nightly CI feasibility:** whether the agent-system suite fits in a standard GitHub Actions runner's time and memory.
-5. **Metric names:** rename v1 metrics to the `inferedge_` prefix in M1 (breaks old dashboards and queries), or keep v1 names and prefix only new ones.
+5. ~~**Metric names**~~ **Decided 2026-12-27:** keep v1 metric names; only new metrics (7.10) get the `inferedge_` prefix, so baseline queries keep working.
 6. **Single-worker capacity:** the M0 runs don't pin it down. M1 needs a rate sweep (for example 20 to 50 RPS in steps) to set the admission limit.
 7. **Ingress replacement** for the Helm chart in M2.
 

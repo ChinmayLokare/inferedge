@@ -3,16 +3,16 @@
 
 |                    |                                                                                 |
 | -------------------- | --------------------------------------------------------------------------------- |
-| **Status**         | Draft v0.1                                                                      |
+| **Status**         | Draft v0.2 (checked against the code in M0)                                     |
 | **Author**         | Chinmay Lokare                                                                  |
-| **Last updated**   | 2026-12-23                                                                      |
+| **Last updated**   | 2026-12-27                                                                      |
 | **Current system** | [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design.md) (v1, as built) |
 
 ---
 
 ## 1. Summary
 
-InferEdge v1 serves MiniLM embeddings through a Go gateway and a Python ONNX Runtime worker with dynamic batching, a Redis cache, async jobs, Prometheus and Kubernetes. Its benchmark showed that batching helps under load and hurts when traffic is light.
+InferEdge v1 serves MiniLM embeddings through a Go gateway and a Python ONNX Runtime worker with dynamic batching, a Redis cache, async jobs, Prometheus and Kubernetes. Its benchmark showed that batching helps under load and hurts when traffic is light. The M0 baseline added something the original numbers hid: under overload, most requests fail.
 
 v2 extends it in two layers:
 
@@ -25,18 +25,22 @@ A final milestone connects VerifiedRAG as a real client, after InferEdge meets i
 
 ## 2. Problem
 
-The v1 benchmark shows the right configuration depends on traffic:
+The M0 baseline ([bench/reports/baseline-v1.md](../bench/reports/baseline-v1.md)) has 3 runs per setting on one laptop. Each cell is the median, with the range across runs in brackets:
 
+| Offered load | Setup | p95, successful requests | Requests failed | Achieved RPS | Avg batch |
+| ------------ | ----------- | ------------------------ | ------------------- | ------------------- | --------- |
+| 10 RPS | no batching | 94 ms | 0% | 10.0 | 1.00 |
+| 10 RPS | batching | 97 ms | 0% | 10.0 | 1.04 |
+| 50 RPS | no batching | 9457 ms | 53% (53–59%) | 18.9 | 1.00 |
+| 50 RPS | batching | 9228 ms | 45% (9–76%) | 18.3 (8.1–30.2) | 13.93 |
+| 100 RPS | no batching | 8892 ms | 81% | 12.6 | 1.00 |
+| 100 RPS | batching | 9566 ms | 78% | 14.7 | 14.72 |
 
-| Offered load | Avg batch size | Effect of turning batching on                              |
-| -------------- | ---------------- | ------------------------------------------------------------ |
-| 10 RPS       | 1.04           | p95 up 36%, throughput unchanged                           |
-| 50 RPS       | 11.88          | Throughput up 60%, p95 down 33%                            |
-| 100 RPS      | 15.25          | Throughput up 55%, both setups saturated at a p95 near 9 s |
+Batching helps at 50 RPS only when the run doesn't collapse. Two earlier runs reached 35.7 and 43.5 RPS with no failures, but across the 5 runs on 2026-12-27 batching at 50 RPS ranged from 8.1 to 43.5 RPS. The v1 README's numbers left failed requests out of the percentiles; they are kept in `bench/reports/v1-historical/`.
 
 That leads to two problems:
 
-- **No fast feedback loop.** Batching is fixed at 16 requests or 10 ms, and admission allows 500 concurrent requests. One worker serves about 39 RPS at best, so a full admission queue means about 13 seconds of waiting (500 ÷ 39). Overload becomes long queues instead of fast rejections.
+- **No fast feedback loop.** Batching is fixed at 16 requests or 10 ms, and admission allows 500 concurrent requests. One worker served at most 43.5 RPS in the M0 runs, so 500 admitted requests would need over 11 s, which is longer than the gateway's 10 s timeout for worker calls. Overload therefore becomes `502` timeouts after about 10 s of queueing, instead of fast rejections. The worker also keeps computing answers for requests the gateway has already abandoned, which likely explains the runs where throughput collapses.
 - **No slow feedback loop.** When traffic or a dependency changes, a person has to notice, find the cause, test a fix and roll it out.
 
 The two loops run on different time scales:
@@ -71,7 +75,7 @@ Targets are initial. A number goes in the README only after a benchmark or eval 
 
 | Metric                                                                        | Target                                                                              |
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Interactive p95 at 50 offered RPS (v1: 6 to 9 s)                              | Under the 200 ms SLO for admitted requests, with excess load rejected in under 5 ms |
+| Interactive p95 at 50 offered RPS (v1 baseline: 9.2 s for successes, 45% failed) | Under the 200 ms SLO for admitted requests, with excess load rejected in under 5 ms |
 | Adaptive batching vs fixed settings                                           | Matches or beats the best fixed setting at 10, 50 and 100 RPS                       |
 | Jobs lost when a worker is killed mid-job                                     | 0                                                                                   |
 | Correct root cause, platform fault scenarios                                  | At least 10 of 12                                                                   |
@@ -83,7 +87,7 @@ Targets are initial. A number goes in the README only after a benchmark or eval 
 
 ## 5. Current system and known gaps
 
-v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design.md). A code review found these gaps, all fixed in M1:
+v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design.md). A code review found these gaps. Unless marked **fixed in M0**, they are fixed in M1:
 
 
 | Gap                                                           | Where                  | Effect                                                                         |
@@ -97,7 +101,12 @@ v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design
 | Cache key has no model or version                             | `gateway/cache.go`     | Unsafe once more than one model or version is served                           |
 | Embeddings cached as JSON float64                             | `gateway/cache.go`     | About 5x larger than float32 bytes                                             |
 | `@app.on_event` startup hooks                                 | `worker/main.py`       | Deprecated in FastAPI; use a lifespan handler                                  |
-| No tests; `bench/cache.js` and `bench/inference.js` are empty | Repo-wide              | Changes can't be checked automatically                                         |
+| No tests; `bench/cache.js`, `bench/inference.js` and `bench/corpus.json` are empty | Repo-wide | Changes can't be checked automatically. **Tests and CI fixed in M0**; the empty files remain |
+| No deadline or cancellation between gateway and worker        | `gateway/handlers.go`, `worker/` | After the gateway's 10 s timeout the worker still computes the answer; useful throughput collapses in some 50 RPS runs |
+| Benchmark percentiles excluded failed requests                | `bench/benchmark.py`   | v1's p95 hid failures (36–80% of requests in its 50 and 100 RPS runs). **Fixed in M0** (`error_rate`, `p95_all_ms`)      |
+| Model tools had no dependency list; parity check couldn't fail | `model/`              | A fresh clone couldn't export. **Fixed in M0** (`model/requirements.txt`, `parity.toml`, exit codes) |
+| Compose variables had no defaults; versions unpinned          | `docker-compose.yml`, requirements, images | Blank config without `.env`; builds drift. **Fixed in M0**              |
+| v1 metric names have no `inferedge_` prefix                   | `gateway/metrics.go`, `worker/metrics.py` | Mixed naming once the section 7.10 metrics are added (open question 5) |
 
 ## 6. Architecture
 
@@ -171,7 +180,7 @@ GET  /v1/jobs/{id}                                                        -> {"s
 
 - **Every request has a deadline.** It comes from `deadline_ms` or the lane default (interactive 500 ms, bulk 30 s). The gateway converts it to an absolute time.
 - **The deadline travels with the request.** After M2 it rides as a gRPC deadline to the worker; before that, as an `X-Deadline-Unix-Ms` header.
-- **Admission is per lane.** The interactive limit comes from measured capacity using Little's law: `limit ≈ sustainable throughput × latency target`. At about 39 RPS and a 0.5 s target, that is about 20 concurrent requests, not 500. It is configured, and re-derived after each benchmark.
+- **Admission is per lane.** The interactive limit comes from measured capacity using Little's law: `limit ≈ sustainable throughput × latency target`. With the best M0 run (43.5 RPS) and a 0.5 s target, that is about 20 concurrent requests, not 500. M1 measures sustainable throughput properly with a rate sweep, because the M0 runs varied widely. It is configured, and re-derived after each benchmark.
 - **Expired requests are dropped.** The worker drops any request whose deadline passes while it waits, and returns `503 deadline_exceeded`. The gateway never forwards a request that can't finish in time.
 - **Rejections are counted by reason** (`capacity`, `deadline`, `rate_limit`).
 
@@ -546,7 +555,9 @@ An escalation is a GitHub issue labeled `autopilot-escalation`, created with the
 
 ### Performance benchmarks
 
-The existing `bench/benchmark.py` stays the source of truth, and k6 is added for CI regression checks. Results go to `bench/reports/<date>-<commit>.csv`, with a `machine.txt` describing the hardware. That folder is committed; `bench/results/` stays git-ignored scratch space.
+The existing `bench/benchmark.py` stays the source of truth, and k6 is added for CI regression checks. Each run goes to `bench/reports/<date>-<commit>-r<n>/` (`results.csv`, `summary.txt`, `machine.txt`, `run.log`). That folder is committed; `bench/results/` stays git-ignored scratch space.
+
+One run is not enough: at 50 RPS with batching, three runs on the same commit differed 3.7x in throughput (8.1 to 30.2 RPS). Before-and-after comparisons use at least 3 runs each, combined by `bench/aggregate.py` into a median and range. A change counts as an improvement only when its range clears the baseline range. The harness waits until the worker has drained its backlog before each run.
 
 **M1 and M2 each publish a before and after table at 10, 50 and 100 RPS:**
 
@@ -624,28 +635,31 @@ M6 starts only after M5's gate. VerifiedRAG becomes an ordinary API-key client, 
 ## 12. Tech stack
 
 
-| Layer                     | Choice                                                                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Gateway                   | Go, `net/http`, gRPC client                                                                                                   |
-| Workers                   | Python 3.12, FastAPI for HTTP and health, gRPC server (`grpcio` async), ONNX Runtime, Hugging Face tokenizers                 |
-| LLM serving               | llama.cpp server with a small quantized model                                                                                 |
-| Queue, cache, rate limits | Redis, Redis Streams                                                                                                          |
-| Platform                  | Kubernetes on kind, Helm, KEDA, Argo CD, Argo Rollouts, cert-manager, Chaos Mesh                                              |
-| Observability             | Prometheus, Grafana, OpenTelemetry                                                                                            |
-| Agents                    | LangGraph, LangChain (`langchain-anthropic`, `langchain-ollama`), Pydantic, Postgres checkpointer                             |
-| MCP                       | Official MCP SDKs for Go and Python                                                                                           |
-| Models for agents         | Claude Haiku 5.5 by default; Claude Sonnet 5.5 for comparison runs; Ollama locally and in nightly CI                          |
-| Testing                   | Go `testing`, pytest, k6, the existing benchmark, GitHub Actions                                                              |
-| Tooling                   | `uv`, Ruff and Pyright for new Python packages; `gofmt`, `go vet` and `golangci-lint` for Go; `make` targets for common tasks |
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Gateway | Go, `net/http`, gRPC client | Networking and concurrency with low overhead; v1 is already Go (ADR-8) |
+| Workers | Python 3.12, FastAPI for HTTP and health, gRPC server (`grpcio` async), ONNX Runtime, Hugging Face tokenizers | The ML ecosystem is in Python; ONNX Runtime gives fast CPU inference without PyTorch at serve time |
+| LLM serving | llama.cpp server with a small quantized model | Runs on CPU on the development machine |
+| Queue, cache, rate limits | Redis, Redis Streams | Already deployed; Streams add acknowledgement and reclaiming (ADR-5) |
+| Platform | Kubernetes on kind or Docker Desktop, Helm, KEDA, Argo CD, Argo Rollouts, cert-manager, Chaos Mesh | Local and free (ADR-7); each tool is the common open-source choice for its job |
+| Ingress | ingress-nginx for v1 | Already used; upstream is retired (last release 2026-03-19), so M2 picks a replacement (risks) |
+| Observability | Prometheus, Grafana, OpenTelemetry | Already deployed; OpenTelemetry is vendor-neutral tracing |
+| Agents | LangGraph, LangChain (`langchain-anthropic`, `langchain-ollama`), Pydantic, Postgres checkpointer | `Send` fan-out, reducers, checkpoints and `interrupt` match the graph in 8.1 |
+| MCP | Official MCP SDKs for Go and Python | Maintained reference implementations |
+| Models for agents | Claude Haiku 5.5 by default; Claude Sonnet 5.6 for comparison runs; Ollama locally and in nightly CI | Lowest cost that can plan and judge; Ollama keeps tests and CI free |
+| Testing | Go `testing`, pytest, k6, the existing benchmark, GitHub Actions | Standard tools; free on a public repository |
+| Tooling | `uv`, Ruff and Pyright for Python; `gofmt`, `go vet` and `golangci-lint` for Go; GNU `make` targets for common tasks (also on Windows) | Fast, single-binary tools; one Makefile for local and CI |
 
 ## 13. Cost
 
 - **Infrastructure costs nothing.** Everything runs locally or in GitHub Actions on a public repository.
-- **One investigation** uses about 50K to 100K tokens: 1 to 5 cents on Claude Haiku 5.5 at $0.10 / $0.50 per 1M tokens.
+- **One investigation** uses about 50K to 100K tokens: 1 to 5 cents on Claude Haiku 5.5 at $0.10 / $0.50 per 1M tokens (checked on 2026-12-27 against Anthropic's model table, cached 2026-12-10; recheck before paid runs).
 - **The weekly full run** of 18 scenarios costs about $1.
 - **Nightly CI and development** use Ollama.
 
-MCP tools return summaries, so prompts stay well under 100K tokens. Above that, Haiku 5.5 bills the whole request at five times the rate.
+MCP tools return summaries, so prompts stay well under 100K tokens. Above 100K, Haiku 5.5 bills $0.50 / $2.50 per 1M tokens, five times the rate.
+
+The token counts above are estimates until M4 measures real investigations.
 
 ## 14. Repository layout
 
@@ -657,9 +671,13 @@ inferedge/
   docker-compose.yml
   docs/
     design.md                      # this document
+    code-map.md                    # how the code connects; kept current
     InferEdge_High_Level_Design.md # v1 as built
     adr/
     runbook.md
+    postmortems/
+  interview/                       # milestone explanations for interview prep
+  .github/workflows/               # CI
   proto/                           # gRPC definitions shared by gateway and workers
   gateway/                         # Go gateway
   worker/                          # Python inference worker
@@ -671,7 +689,7 @@ inferedge/
     k8s-mcp/                       # Go
     bench-mcp/                     # Python
     inferedge-mcp/                 # Python
-  bench/                           # benchmark harness, k6 scripts, reports/
+  bench/                           # benchmark harness, aggregate.py, k6 scripts, reports/ (committed)
   evals/
     scenarios/                     # YAML scenarios
     harness/                       # runs scenarios and scores them
@@ -686,12 +704,13 @@ inferedge/
 
 ## 15. Build plan
 
-Each milestone ends with a measured gate. M1 to M3 are a complete platform project on their own.
+Each milestone ends with something that runs and is tested, and a measured gate. M0 to M3 are a complete platform project on their own; M4 and M5 add the AI layer; M6 is the VerifiedRAG integration.
 
 
 | #  | Milestone               | Done when                                                                                                                                                                                                                                                                       |
 | ---- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M1 | Fix and measure         | All gaps in section 5 fixed; deadlines, per-lane admission and priority lanes; Redis Streams jobs; size limits; reproducible model artifacts; OpenTelemetry tracing; SLOs and burn-rate alerts; Go and Python tests in CI. **Gate:** before and after benchmark table published |
+| M0 | Baseline and skeleton | v1 runs locally from a clean clone; v1 benchmark recorded in `bench/reports/`; lint, type checks and tests for Go and Python run in CI; `docs/code-map.md` and `interview/` set up. **Gate:** `make check` passes and `bench/reports/baseline-v1.md` exists |
+| M1 | Fix and measure         | All gaps in section 5 fixed; deadlines, per-lane admission and priority lanes; Redis Streams jobs; size limits; reproducible model artifacts; OpenTelemetry tracing; SLOs and burn-rate alerts; tests for every change. **Gate:** before-and-after benchmark table (3 runs each, median and range) published against `bench/reports/baseline-v1.md` |
 | M2 | Adaptive platform       | Adaptive batcher; gRPC between gateway and workers; KEDA; model registry with reranker and small LLM; Helm chart; Argo CD and Argo Rollouts canaries; k6 in CI. **Gate:** adaptive batching matches or beats the best fixed setting at every load                               |
 | M3 | MCP servers             | Four servers with token-to-tool permissions, RBAC, NetworkPolicies, audit log and kill switch. **Gate:** tests show every write outside staging is refused at both the server and RBAC level                                                                                    |
 | M4 | Autopilot               | Graph, schemas, menus, judge checks, experiment, re-check, change and escalation steps, failure handling, checkpointing. **Gate:** one incident handled end to end on 3 platform faults                                                                                         |
@@ -743,7 +762,9 @@ Networking and admission suit Go; model execution suits Python's ML ecosystem. g
 | Judge too agreeable                                              | Deterministic re-checks first; judge agreement measured against known causes                    |
 | GitHub Actions runners too small for kind, Chaos Mesh and Ollama | Smaller local model for nightly runs; move the heavy suite to the development machine if needed |
 | LLM cost creep                                                   | Summaries, budgets, weekly paid runs, spend limit                                               |
-| Scope                                                            | M1 to M3 stand alone; M6 waits for M5's gate                                                    |
+| Scope                                                            | M0 to M3 stand alone; M6 waits for M5's gate                                                    |
+| Benchmark noise on a laptop (same-commit runs differed 3.7x at 50 RPS) | 3+ runs per setting, median and range, drain wait between runs; machine.txt with every run |
+| ingress-nginx retired upstream                                   | Keep for local v1 benchmarks; choose a replacement (for example a Gateway API implementation) in M2 |
 
 ## 18. Open questions
 
@@ -751,3 +772,63 @@ Networking and admission suit Go; model execution suits Python's ML ecosystem. g
 2. **Small LLM:** which one gives acceptable tokens per second on the development machine's CPU.
 3. **Checkpointer database:** a Postgres pod in the `autopilot` namespace is assumed. Confirm memory headroom on the development machine.
 4. **Nightly CI feasibility:** whether the agent-system suite fits in a standard GitHub Actions runner's time and memory.
+5. **Metric names:** rename v1 metrics to the `inferedge_` prefix in M1 (breaks old dashboards and queries), or keep v1 names and prefix only new ones.
+6. **Single-worker capacity:** the M0 runs don't pin it down. M1 needs a rate sweep (for example 20 to 50 RPS in steps) to set the admission limit.
+7. **Ingress replacement** for the Helm chart in M2.
+
+## 19. Data model index
+
+The schemas live next to the features that use them:
+
+| Data | Where |
+| --- | --- |
+| HTTP API, errors, limits | 7.1 |
+| Cache key and value | 7.5 (v1 layout: [code-map.md](code-map.md#4-data-layout)) |
+| Job streams and job hash | 7.6 |
+| Model registry | 7.7 |
+| Metrics | 7.10 (v1 metrics: [code-map.md](code-map.md#prometheus-metrics)) |
+| Agent state (`IncidentState` and friends) | 8.2 |
+| Scenario files | 10 |
+
+## 20. Core flows
+
+The running example used in every milestone's write-up has two parts.
+
+**A request.** The sentence "Pump pressure dropped below threshold" sent to `POST /v1/embed` with `deadline_ms: 500` in the `interactive` lane:
+
+1. The gateway checks the API key and the tenant's rate limit, then converts the deadline to an absolute time.
+2. Admission checks the interactive lane's limit. If the request can't finish in time, it gets `503` with `Retry-After` right away.
+3. The gateway looks up `cache:{model}:{version}:{hash}`. A hit returns immediately.
+4. On a miss, the request goes to a worker carrying its deadline. The adaptive batcher (7.4) decides how long to wait for company, then runs ONNX Runtime.
+5. If the deadline passes while the request is queued, the worker drops it (`503 deadline_exceeded`) instead of computing an answer nobody will read.
+6. The gateway caches the float32 embedding and answers with its timing.
+
+v1 today: the same sentence through `POST /v1/inference` on Docker Compose (2026-12-27) took 29 ms of inference on a miss, and the second call was a cache hit. Each milestone's interview doc records this request's values from real runs.
+
+**An incident.** `MAX_WAIT_MS` raised from 10 to 500 in the worker ConfigMap:
+
+1. Batches wait up to 500 ms, interactive p95 passes 200 ms, and the fast-burn alert fires (7.10).
+2. The planner picks hypotheses from the menu, for example `config_regression`, `capacity` and `worker_health` (8.3).
+3. Workers check them in parallel through read-only MCP tools (8.4). The `config_regression` worker finds the ConfigMap change in the alert window and cites the metric change point.
+4. The judge re-runs every cited query, then applies the rubric (8.5). Outcome: `confident`, cause `config_regression`.
+5. The experiment step applies `revert_config` in staging and replays the load twice. The re-check confirms that the SLO recovers (8.6).
+6. The change step opens a pull request against `values-production.yaml`. A human merges it, and Argo CD and the canary roll it out (8.7).
+
+## 21. Extensibility
+
+| To add | Change | Also update |
+| --- | --- | --- |
+| A model | Add an entry to `models/registry.yaml`, export it, pass `verify_parity.py`, set its normalization rule | Benchmark the model; update the code map |
+| A hypothesis | Add it to the `HypothesisId` literal and the menu table (8.3), give its worker a tool subset, add a platform scenario that should find it | Run the scenario suite; ADR if it widens what agents can read |
+| A fix | Add it to `FixProposal.fix_id` and the fix menu (8.6) with a parameter range, enforce the range in `k8s-mcp` and RBAC, add permission tests for refusals | Scenario suite; ADR (a fix is a new production action) |
+| An MCP tool | Add the tool to its server with input limits, map it to the roles allowed to call it, write audit-log entries | Permission tests; code map; threat model (9) if it can write |
+
+Menus and limits live in config files, so most additions don't touch graph code.
+
+## 22. Observability and operations
+
+- **Signals:** metrics, SLOs and burn-rate alerts are in 7.10; traces come from OpenTelemetry (7.10); every Autopilot tool call goes to the audit log (9).
+- **Where to look first:** for latency, check queue wait, then batch size, then inference time. These are the same steps as v1's runbook, in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design.md) section 11.
+- **Operations runbook** (`docs/runbook.md`, written once the cluster setup is real): deploy, roll back, rotate keys, check costs, use the kill switch.
+- **Postmortems** for real incidents go in `docs/postmortems/`. Incidents caused on purpose for evaluation go in the eval results.
+- **Today (v1):** Prometheus scrapes gateway and worker every 5 s. There are no alerts and no Grafana dashboards yet.

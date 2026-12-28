@@ -2,7 +2,10 @@ import asyncio
 import time
 from dataclasses import dataclass
 
+from deadline import DeadlineExceeded, expired
+
 from metrics import (
+    DEADLINE_DROPPED_TOTAL,
     INFERENCE_BATCH_SIZE,
     INFERENCE_BATCH_WAIT_SECONDS,
     INFERENCE_DURATION_SECONDS,
@@ -11,12 +14,25 @@ from metrics import (
 )
 from model import EmbeddingModel
 
+LANE = "interactive"  # one lane until M1 step 7
+
 
 @dataclass
 class BatchItem:
     text: str
     future: asyncio.Future
     enqueued_at: float
+    deadline: float | None = None  # time.monotonic() value; None = no deadline
+
+
+def drop_expired(item: BatchItem, stage: str) -> bool:
+    """Fail the item's caller if its deadline passed. True if it was dropped."""
+    if not expired(item.deadline):
+        return False
+    DEADLINE_DROPPED_TOTAL.labels(lane=LANE, stage=stage).inc()
+    if not item.future.done():
+        item.future.set_exception(DeadlineExceeded())
+    return True
 
 
 class DynamicBatcher:
@@ -48,7 +64,7 @@ class DynamicBatcher:
 
             self._task = None
 
-    async def infer(self, text: str) -> dict:
+    async def infer(self, text: str, deadline: float | None = None) -> dict:
         loop = asyncio.get_running_loop()
 
         future = loop.create_future()
@@ -57,7 +73,11 @@ class DynamicBatcher:
             text=text,
             future=future,
             enqueued_at=time.perf_counter(),
+            deadline=deadline,
         )
+
+        if drop_expired(item, "arrival"):
+            return await future  # raises DeadlineExceeded
 
         await self.queue.put(item)
 
@@ -70,6 +90,10 @@ class DynamicBatcher:
             first_item = await self.queue.get()
 
             INFERENCE_QUEUE_DEPTH.set(self.queue.qsize())
+
+            # An expired item never starts a batch or takes a place in one.
+            if drop_expired(first_item, "queue"):
+                continue
 
             batch = [first_item]
 
@@ -87,14 +111,18 @@ class DynamicBatcher:
                         timeout=remaining,
                     )
 
-                    batch.append(item)
-
                     INFERENCE_QUEUE_DEPTH.set(self.queue.qsize())
+
+                    if not drop_expired(item, "queue"):
+                        batch.append(item)
 
                 except TimeoutError:
                     break
 
-            await self._process_batch(batch)
+            # Items can expire during the batching wait; check once more.
+            batch = [item for item in batch if not drop_expired(item, "queue")]
+            if batch:
+                await self._process_batch(batch)
 
     async def _process_batch(
         self,

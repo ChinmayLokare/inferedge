@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-28 (M1 step 4, branch `m1-embed-api`).
+Last checked against the code: 2026-12-28 (M1 step 5, branch `m1-deadlines`).
 
 ## 1. Services and their dependencies
 
@@ -38,6 +38,7 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 |---|---|---|
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `tryAcquireAdmission`, `releaseAdmission`, `writeJSON` | `admissionSlots` (buffered channel, size `ADMISSION_QUEUE_SIZE`, default 500) |
+| [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline`, `deadlineError` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`), `lane` (`interactive` until step 7) |
 | [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` |
 | [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
 | [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
@@ -96,10 +97,11 @@ classDiagram
 
 | File | What it holds |
 |---|---|
-| [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
+| [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
+| [deadline.py](../worker/deadline.py) | `parse_deadline` (header to a `time.monotonic()` deadline), `expired`, `DeadlineExceeded`; no framework imports |
 | [model.py](../worker/model.py) | `EmbeddingModel` (loads the registry entry `MODEL_NAME`, verifies checksums, loads tokenizer from a local folder), `REGISTRY_PATH`, `MODEL_NAME` |
 | [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
-| [batcher.py](../worker/batcher.py) | `DynamicBatcher`, `BatchItem` |
+| [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline)`; expired items are dropped on arrival, when taken from the queue, and once more before inference), `BatchItem` (with `deadline`), `drop_expired`, `LANE` |
 | [jobs.py](../worker/jobs.py) | `JobProcessor` |
 | [metrics.py](../worker/metrics.py) | Prometheus metric objects (section 4) |
 | [tests/](../worker/tests/) | `conftest.FakeModel`; tests for the batcher, HTTP endpoints and jobs |
@@ -140,7 +142,8 @@ sequenceDiagram
     alt every text hit
         G-->>C: 200, cache_hits all true, timing 0
     else some misses
-        G->>W: POST /infer {"texts": [misses only]} (shared workerClient, 10 s timeout)
+        G->>G: less than MIN_FORWARD_MS left? 503 deadline_exceeded
+        G->>W: POST /infer {"texts": [misses only]}, X-Deadline-Unix-Ms (context ends at the deadline)
         alt BATCHING_ENABLED
             W->>B: infer(text) per text, waits on Futures
             B->>M: encode(batch) once 16 items or 10 ms
@@ -155,7 +158,7 @@ sequenceDiagram
     end
 ```
 
-When the worker takes longer than 10 s, the gateway returns `502` but the worker keeps computing. This is v1's main overload problem ([bench/reports/baseline-v1.md](../bench/reports/baseline-v1.md)).
+**Deadlines (M1 step 5):** each request gets a budget (`deadline_ms`, or `DEFAULT_DEADLINE_MS` = 500 ms; `/v1/inference` always uses the default). The gateway runs the request under a context with that deadline, skips the worker call when less than `MIN_FORWARD_MS` is left, and sends the absolute deadline as `X-Deadline-Unix-Ms`. The worker drops requests that expire before inference. Every drop is `503 deadline_exceeded` with `Retry-After`, counted in `inferedge_deadline_dropped_total{lane, stage}`. Before step 5, a slow worker meant a `502` after 10 s while the worker kept computing ([bench/reports/baseline-v1.md](../bench/reports/baseline-v1.md)).
 
 ### Async jobs (`POST /v1/jobs`, `GET /v1/jobs/{id}`)
 
@@ -204,6 +207,7 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | gateway | `cache_hits_total`, `cache_misses_total` | counter | none |
 | gateway | `inferedge_cache_skipped_total` | counter | `reason` (`model_unknown`, `bad_model_info`) |
 | gateway | `inferedge_cache_errors_total` | counter | `op` (`get`, `set`) |
+| gateway | `inferedge_deadline_dropped_total` | counter | `lane`, `stage` (`before_send`, `waiting_for_worker`, `worker`) |
 | gateway | `admission_rejected_total` | counter | none |
 | gateway | `async_jobs_queued_total` | counter | none |
 | worker | `inference_requests_total` | counter | none |
@@ -211,6 +215,7 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | worker | `inference_batch_size` | histogram (buckets 1, 2, 4, 8, 12, 16) | none |
 | worker | `inference_batch_wait_seconds` | histogram | none |
 | worker | `inference_queue_depth` | gauge | none |
+| worker | `inferedge_deadline_dropped_total` | counter | `lane`, `stage` (`arrival`, `queue`) |
 
 ### Kubernetes (Docker Desktop, [deploy/k8s/](../deploy/k8s/))
 
@@ -227,7 +232,7 @@ flowchart TB
         dgw --> sr["Service redis :6379"] --> dr["Deployment redis"]
         dwk --> sr
         dp["Deployment prometheus"] --> cmp["ConfigMap prometheus-config"]
-        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>ADMISSION_QUEUE_SIZE, MAX_BODY_BYTES,<br/>MAX_TEXTS, MAX_TEXT_BYTES, DEFAULT_MODEL,<br/>CACHE_TTL_SECONDS, WORKER_MAX_IDLE_CONNS, URLs"]
+        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>ADMISSION_QUEUE_SIZE, MAX_BODY_BYTES,<br/>MAX_TEXTS, MAX_TEXT_BYTES, DEFAULT_MODEL,<br/>DEFAULT_DEADLINE_MS, MAX_DEADLINE_MS, MIN_FORWARD_MS,<br/>CACHE_TTL_SECONDS, WORKER_MAX_IDLE_CONNS, URLs"]
         cm -.envFrom.-> dgw
         cm -.envFrom.-> dwk
     end

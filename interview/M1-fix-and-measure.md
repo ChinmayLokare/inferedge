@@ -62,3 +62,9 @@
 - **Cause:** in the test the only miss was the first text, where both positions are 0.
 - **Fix:** the miss is now second, after a hit. The same broken code now fails with `embeddings out of order: [[31 0] []]`.
 - **Lesson:** break the code on purpose once for each new test that guards something subtle; a test that passes on broken code proves nothing.
+
+### Problem 11: A broken check made a test hang instead of fail ⏳
+- **Symptom:** to check the step-5 tests, I switched off the worker's deadline check on purpose. The test run never finished.
+- **Cause:** an endpoint test used a batcher that was never started. With deadlines working, the expired request is dropped before it is queued, so nothing waits. With the check broken, the request was queued and waited forever on a batcher that never ran.
+- **Fix:** the endpoint test covers only the non-batching path; the batcher's own tests cover batching, and they wrap each wait in `asyncio.wait_for(..., 2)`. With the check broken, 2 tests now fail in under 7 seconds.
+- **Lesson:** a test for "this must not wait" needs its own time limit, or a regression shows up as a stuck CI job instead of a failure.

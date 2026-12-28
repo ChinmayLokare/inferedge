@@ -8,11 +8,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
+
+// cacheWriteTimeout bounds a cache write that runs after the request's
+// deadline may have passed: the embedding is already paid for.
+const cacheWriteTimeout = 100 * time.Millisecond
 
 // Limits and the default model; set from the ConfigMap in initHTTP.
 const (
@@ -39,11 +46,12 @@ type InferenceResponse struct {
 	CacheHit    bool      `json:"cache_hit"`
 }
 
-// /v1/embed shapes. Unknown fields (lane, deadline_ms) are ignored until the
-// steps that add them.
+// /v1/embed shapes. Unknown fields (lane) are ignored until the step that
+// adds them.
 type EmbedRequest struct {
-	Texts []string `json:"texts"`
-	Model string   `json:"model"`
+	Texts      []string `json:"texts"`
+	Model      string   `json:"model"`
+	DeadlineMS *int     `json:"deadline_ms"`
 }
 
 type ModelRef struct {
@@ -158,6 +166,11 @@ func embedTexts(ctx context.Context, model string, texts []string) (*embedResult
 		return result, nil
 	}
 
+	// Never forward a request that can't finish in time.
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < minForward {
+		return nil, deadlineError("before_send")
+	}
+
 	misses := make([]string, len(missIdx))
 	for j, i := range missIdx {
 		misses[j] = texts[i]
@@ -187,7 +200,9 @@ func embedTexts(ctx context.Context, model string, texts []string) (*embedResult
 		result.Timing.QueueMS = max(result.Timing.QueueMS, r.QueueWaitMS)
 		result.Timing.InferenceMS = max(result.Timing.InferenceMS, r.InferenceMS)
 		if useCache {
-			storeCache(ctx, served, texts[i], r.Embedding)
+			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cacheWriteTimeout)
+			storeCache(writeCtx, served, texts[i], r.Embedding)
+			cancel()
 		}
 	}
 
@@ -213,20 +228,36 @@ func callWorker(ctx context.Context, texts []string) (*WorkerResponse, *apiError
 		return nil, &apiError{http.StatusInternalServerError, "internal", "failed to create worker request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if deadline, ok := ctx.Deadline(); ok {
+		req.Header.Set(deadlineHeader, strconv.FormatInt(deadline.UnixMilli(), 10))
+	}
 
 	resp, err := workerClient.Do(req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, deadlineError("waiting_for_worker")
+		}
 		return nil, &apiError{http.StatusBadGateway, "worker_unavailable", fmt.Sprintf("worker unavailable: %v", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
+		var detail struct {
+			Detail string `json:"detail"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&detail)
+		if resp.StatusCode == http.StatusServiceUnavailable && detail.Detail == "deadline_exceeded" {
+			return nil, deadlineError("worker")
+		}
 		return nil, &apiError{http.StatusBadGateway, "worker_error",
 			fmt.Sprintf("worker returned status %d", resp.StatusCode)}
 	}
 
 	var worker WorkerResponse
 	if err := json.NewDecoder(resp.Body).Decode(&worker); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, deadlineError("waiting_for_worker")
+		}
 		return nil, &apiError{http.StatusBadGateway, "worker_error", "invalid response from worker"}
 	}
 	if len(worker.Results) != len(texts) {
@@ -263,6 +294,10 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 	if apiErr == nil {
 		apiErr = validateTexts(request.Texts)
 	}
+	budget, deadlineErr := resolveDeadline(request.DeadlineMS)
+	if apiErr == nil {
+		apiErr = deadlineErr
+	}
 	if apiErr != nil {
 		writeAPIError(w, *apiErr)
 		return
@@ -273,7 +308,10 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseAdmission()
 
-	result, apiErr := embedTexts(r.Context(), model, request.Texts)
+	ctx, cancel := context.WithTimeout(r.Context(), budget)
+	defer cancel()
+
+	result, apiErr := embedTexts(ctx, model, request.Texts)
 	if apiErr != nil {
 		writeAPIError(w, *apiErr)
 		return
@@ -312,7 +350,11 @@ func inferenceHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer releaseAdmission()
 
-	result, apiErr := embedTexts(r.Context(), defaultModel, texts)
+	// v1 requests carry no deadline_ms, so they get the default.
+	ctx, cancel := context.WithTimeout(r.Context(), defaultDeadline)
+	defer cancel()
+
+	result, apiErr := embedTexts(ctx, defaultModel, texts)
 	if apiErr != nil {
 		writeAPIError(w, *apiErr)
 		return

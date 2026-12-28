@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestEnvInt(t *testing.T) {
@@ -47,8 +48,8 @@ func TestInitHTTPConfig(t *testing.T) {
 	if transport.MaxIdleConnsPerHost != 33 {
 		t.Errorf("MaxIdleConnsPerHost = %d, want 33", transport.MaxIdleConnsPerHost)
 	}
-	if workerClient.Timeout != workerTimeout {
-		t.Errorf("Timeout = %v, want %v", workerClient.Timeout, workerTimeout)
+	if workerClient.Timeout != maxDeadline+time.Second {
+		t.Errorf("Timeout = %v, want max deadline + 1 s (%v)", workerClient.Timeout, maxDeadline+time.Second)
 	}
 }
 

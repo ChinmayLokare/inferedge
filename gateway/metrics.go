@@ -65,6 +65,15 @@ var (
 		[]string{"op"},
 	)
 
+	// New in M1 step 5. stage: before_send, waiting_for_worker, worker.
+	deadlineDroppedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "inferedge_deadline_dropped_total",
+			Help: "Requests answered 503 deadline_exceeded, by lane and where the deadline ran out",
+		},
+		[]string{"lane", "stage"},
+	)
+
 	asyncJobsQueuedTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Name: "async_jobs_queued_total",
@@ -83,6 +92,7 @@ func initMetrics() {
 		asyncJobsQueuedTotal,
 		cacheSkippedTotal,
 		cacheErrorsTotal,
+		deadlineDroppedTotal,
 	)
 }
 

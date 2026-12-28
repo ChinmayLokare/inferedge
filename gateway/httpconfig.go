@@ -14,7 +14,6 @@ import (
 const (
 	defaultMaxBodyBytes       = 1 << 20 // 1 MiB, design doc section 7.1
 	defaultWorkerMaxIdleConns = 256
-	workerTimeout             = 10 * time.Second // replaced by per-request deadlines in M1 step 5
 )
 
 var (
@@ -50,8 +49,12 @@ func initHTTP() {
 	transport.MaxIdleConns = idle
 	transport.MaxIdleConnsPerHost = idle
 
+	initDeadlines()
+
+	// Each request's deadline bounds its worker call (context). This
+	// timeout is only a backstop a little above the longest deadline.
 	workerClient = &http.Client{
-		Timeout:   workerTimeout,
+		Timeout:   maxDeadline + time.Second,
 		Transport: transport,
 	}
 }

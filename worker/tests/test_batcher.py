@@ -1,6 +1,8 @@
 import asyncio
+import time
 
 import pytest
+from deadline import DeadlineExceeded
 
 from batcher import DynamicBatcher
 from tests.conftest import FakeModel
@@ -79,3 +81,42 @@ async def test_batcher_keeps_running_after_a_model_error():
         await batcher.stop()
 
     assert result["embedding"][0] == 6.0
+
+
+async def test_expired_request_is_dropped_on_arrival(fake_model):
+    batcher = DynamicBatcher(fake_model, max_batch_size=16, max_wait_ms=10)  # type: ignore[arg-type]
+    await batcher.start()
+    try:
+        with pytest.raises(DeadlineExceeded):
+            # wait_for: a broken check must fail the test, not hang it.
+            await asyncio.wait_for(batcher.infer("pump", deadline=time.monotonic() - 1), 2)
+    finally:
+        await batcher.stop()
+
+    assert fake_model.batches == []
+
+
+async def test_request_expiring_in_the_queue_never_reaches_the_model(fake_model):
+    # A 200 ms batching window; one item has 20 ms left, the other has plenty.
+    batcher = DynamicBatcher(fake_model, max_batch_size=16, max_wait_ms=200)  # type: ignore[arg-type]
+    await batcher.start()
+    try:
+        short, long = await asyncio.wait_for(
+            asyncio.gather(
+                batcher.infer("short", deadline=time.monotonic() + 0.02),
+                batcher.infer("long", deadline=time.monotonic() + 5),
+                return_exceptions=True,
+            ),
+            2,
+        )
+    finally:
+        await batcher.stop()
+
+    assert isinstance(short, DeadlineExceeded)
+    assert isinstance(long, dict) and long["batch_size"] == 1
+    assert fake_model.batches == [["long"]]
+
+
+async def test_no_deadline_never_expires(fake_model):
+    [result] = await run_batcher(fake_model, ["pump"])
+    assert result["embedding"][0] == 4.0

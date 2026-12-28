@@ -180,6 +180,8 @@ GET  /v1/jobs/{id}                                                        -> {"s
 
 ### 7.2 Deadlines and admission
 
+**Built in M1 step 5:** deadlines (this list's first, second and fourth points) with one lane: the default is 500 ms for every request, including `/v1/inference`; bulk's 30 s default comes with lanes in step 7. `deadline_ms` may be 1 to 30,000. The gateway skips the worker call with less than 10 ms left (`MIN_FORWARD_MS`, a first guess until step 6 measures inference time). Drops are counted in `inferedge_deadline_dropped_total{lane, stage}`, with stages `before_send`, `waiting_for_worker` and `worker` in the gateway and `arrival` and `queue` in the worker. The header carries wall-clock time, so clock skew between gateway and worker nodes shifts deadlines; both run on one node today. Admission (the third point) is step 6.
+
 - **Every request has a deadline.** It comes from `deadline_ms` or the lane default (interactive 500 ms, bulk 30 s). The gateway converts it to an absolute time.
 - **The deadline travels with the request.** After M2 it rides as a gRPC deadline to the worker; before that, as an `X-Deadline-Unix-Ms` header.
 - **Admission is per lane.** The interactive limit comes from measured capacity using Little's law: `limit ≈ sustainable throughput × latency target`. With the best M0 run (43.5 RPS) and a 0.5 s target, that is about 20 concurrent requests, not 500. M1 measures sustainable throughput properly with a rate sweep, because the M0 runs varied widely. It is configured, and re-derived after each benchmark.

@@ -4,7 +4,8 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from deadline import DeadlineExceeded, expired, parse_deadline
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -12,8 +13,9 @@ from prometheus_client import (
 )
 from pydantic import BaseModel, Field
 
-from batcher import DynamicBatcher
+from batcher import LANE, DynamicBatcher
 from jobs import JobProcessor
+from metrics import DEADLINE_DROPPED_TOTAL
 from model import EmbeddingModel
 
 
@@ -142,7 +144,10 @@ async def health():
     "/infer",
     response_model=InferenceResponse,
 )
-async def infer(request: InferenceRequest):
+async def infer(
+    request: InferenceRequest,
+    x_deadline_unix_ms: str | None = Header(default=None),
+):
     if model is None:
         raise HTTPException(
             status_code=503,
@@ -160,6 +165,27 @@ async def infer(request: InferenceRequest):
             detail=f"texts {blank} are blank",
         )
 
+    try:
+        deadline = parse_deadline(x_deadline_unix_ms)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"bad X-Deadline-Unix-Ms: {exc}") from exc
+
+    try:
+        results = await _infer_texts(cleaned_texts, deadline)
+    except DeadlineExceeded as exc:
+        # The gateway maps this 503 to its own deadline_exceeded error.
+        raise HTTPException(status_code=503, detail="deadline_exceeded") from exc
+
+    return InferenceResponse(
+        results=[SingleInferenceResult(**result) for result in results],
+        model=model.entry.name,
+        model_version=model.entry.version,
+        normalization=model.entry.normalization,
+    )
+
+
+async def _infer_texts(cleaned_texts: list[str], deadline: float | None) -> list[dict]:
+    assert model is not None
     if batching_enabled:
         if batcher is None:
             raise HTTPException(
@@ -167,9 +193,15 @@ async def infer(request: InferenceRequest):
                 detail="Batcher is not ready",
             )
 
-        results = await asyncio.gather(*[batcher.infer(text) for text in cleaned_texts])
+        return list(
+            await asyncio.gather(*[batcher.infer(text, deadline) for text in cleaned_texts])
+        )
 
     else:
+        if expired(deadline):
+            DEADLINE_DROPPED_TOTAL.labels(lane=LANE, stage="arrival").inc()
+            raise DeadlineExceeded()
+
         start = time.perf_counter()
 
         embeddings = await asyncio.to_thread(
@@ -192,12 +224,7 @@ async def infer(request: InferenceRequest):
             for index in range(len(cleaned_texts))
         ]
 
-    return InferenceResponse(
-        results=[SingleInferenceResult(**result) for result in results],
-        model=model.entry.name,
-        model_version=model.entry.version,
-        normalization=model.entry.normalization,
-    )
+        return results
 
 
 @app.get("/metrics")

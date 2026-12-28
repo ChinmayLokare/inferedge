@@ -2,6 +2,8 @@
 so the startup hook (which loads the real model) does not run; the test sets
 the module globals directly instead."""
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -75,6 +77,34 @@ def test_infer_returns_503_when_batching_on_but_batcher_missing(monkeypatch):
     monkeypatch.setattr(main, "batcher", None)
 
     assert TestClient(main.app).post("/infer", json={"texts": ["x"]}).status_code == 503
+
+
+def deadline_header(seconds_from_now: float) -> dict[str, str]:
+    return {"X-Deadline-Unix-Ms": str(int((time.time() + seconds_from_now) * 1000))}
+
+
+def test_infer_past_deadline_returns_503_without_inference(client, fake_model):
+    # Batching off; the batcher's own tests cover the batching path.
+    response = client.post("/infer", json={"texts": ["pump"]}, headers=deadline_header(-1))
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "deadline_exceeded"
+    assert fake_model.batches == []
+
+
+def test_infer_future_deadline_succeeds(client, fake_model):
+    response = client.post("/infer", json={"texts": ["pump"]}, headers=deadline_header(5))
+
+    assert response.status_code == 200
+    assert fake_model.batches == [["pump"]]
+
+
+def test_infer_bad_deadline_header_is_400(client):
+    response = client.post(
+        "/infer", json={"texts": ["pump"]}, headers={"X-Deadline-Unix-Ms": "soon"}
+    )
+
+    assert response.status_code == 400
 
 
 def test_healthz_reports_state(client):

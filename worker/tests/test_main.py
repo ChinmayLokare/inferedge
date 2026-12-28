@@ -2,10 +2,10 @@
 so the startup hook (which loads the real model) does not run; the test sets
 the module globals directly instead."""
 
-import main
 import pytest
 from fastapi.testclient import TestClient
 
+import main
 from tests.conftest import FakeModel
 
 
@@ -66,3 +66,47 @@ def test_healthz_reports_state(client):
     assert body["status"] == "ok"
     assert body["model_loaded"] is True
     assert body["batching_enabled"] is False
+
+
+class FakeJobProcessor:
+    """Records start/stop instead of talking to Redis."""
+
+    instances: list["FakeJobProcessor"] = []
+
+    def __init__(self, model):
+        self.model = model
+        self.started = False
+        self.stopped = False
+        self._task = None
+        FakeJobProcessor.instances.append(self)
+
+    async def start(self):
+        self.started = True
+
+    async def stop(self):
+        self.stopped = True
+
+
+@pytest.mark.parametrize("batching", ["true", "false"])
+def test_lifespan_starts_and_stops_everything(monkeypatch, batching):
+    FakeJobProcessor.instances.clear()
+    monkeypatch.setattr(main, "EmbeddingModel", FakeModel)
+    monkeypatch.setattr(main, "JobProcessor", FakeJobProcessor)
+    monkeypatch.setenv("BATCHING_ENABLED", batching)
+    monkeypatch.setenv("MAX_BATCH_SIZE", "4")
+    monkeypatch.setenv("MAX_WAIT_MS", "5")
+
+    with TestClient(main.app) as client:  # the context manager runs the lifespan
+        health = client.get("/healthz").json()
+        assert health["model_loaded"] is True
+        assert health["batching_enabled"] is (batching == "true")
+        assert health["batcher_running"] is (batching == "true")
+
+        response = client.post("/infer", json={"texts": ["pump"]})
+        assert response.status_code == 200
+        assert response.json()["results"][0]["embedding"][0] == 4.0
+
+    [processor] = FakeJobProcessor.instances
+    assert processor.started and processor.stopped
+    if batching == "true":
+        assert main.batcher is not None and main.batcher._task is None  # stopped

@@ -2,8 +2,8 @@ import json
 
 import fakeredis
 import pytest
-from jobs import JobProcessor
 
+from jobs import JobProcessor
 from tests.conftest import FakeModel
 
 

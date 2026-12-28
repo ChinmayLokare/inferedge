@@ -56,6 +56,7 @@ func TestInferenceHandler(t *testing.T) {
 			t.Setenv("CACHE_ENABLED", "false") // no Redis needed
 			t.Setenv("ADMISSION_QUEUE_SIZE", "10")
 			initAdmission()
+			initHTTP()
 
 			req := httptest.NewRequest(tt.method, "/v1/inference", strings.NewReader(tt.body))
 			rec := httptest.NewRecorder()
@@ -90,6 +91,7 @@ func TestInferenceHandlerRejectsWhenAdmissionFull(t *testing.T) {
 	t.Setenv("CACHE_ENABLED", "false")
 	t.Setenv("ADMISSION_QUEUE_SIZE", "1")
 	initAdmission()
+	initHTTP()
 
 	if !tryAcquireAdmission() { // occupy the only slot
 		t.Fatal("could not take the only admission slot")

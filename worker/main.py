@@ -1,23 +1,20 @@
 import asyncio
 import os
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from batcher import DynamicBatcher
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
-from jobs import JobProcessor
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     generate_latest,
 )
 from pydantic import BaseModel, Field
 
+from batcher import DynamicBatcher
+from jobs import JobProcessor
 from model import EmbeddingModel
-
-app = FastAPI(
-    title="InferEdge Worker",
-    version="0.4.0",
-)
 
 
 class InferenceRequest(BaseModel):
@@ -42,7 +39,6 @@ job_processor: JobProcessor | None = None
 batching_enabled = True
 
 
-@app.on_event("startup")
 async def startup_event():
     global model
     global batcher
@@ -88,13 +84,31 @@ async def startup_event():
     )
 
 
-@app.on_event("shutdown")
 async def shutdown_event():
     if batcher is not None:
         await batcher.stop()
 
     if job_processor is not None:
         await job_processor.stop()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Load the model and start background tasks; stop them on shutdown.
+
+    Replaces the deprecated @app.on_event hooks."""
+    await startup_event()
+    try:
+        yield
+    finally:
+        await shutdown_event()
+
+
+app = FastAPI(
+    title="InferEdge Worker",
+    version="0.4.0",
+    lifespan=lifespan,
+)
 
 
 @app.get("/healthz")

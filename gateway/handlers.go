@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 )
 
 type InferenceRequest struct {
@@ -51,12 +50,8 @@ func inferenceHandler(
 
 	var request InferenceRequest
 
-	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-		writeJSONError(
-			w,
-			http.StatusBadRequest,
-			"invalid JSON body",
-		)
+	if err := decodeJSONBody(w, r, &request); err != nil {
+		writeDecodeError(w, err)
 		return
 	}
 
@@ -144,10 +139,6 @@ func inferenceHandler(
 		workerURL = "http://localhost:8000"
 	}
 
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-	}
-
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
@@ -169,7 +160,7 @@ func inferenceHandler(
 		"application/json",
 	)
 
-	resp, err := client.Do(req)
+	resp, err := workerClient.Do(req)
 
 	if err != nil {
 		writeJSONError(

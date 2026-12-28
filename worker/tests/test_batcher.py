@@ -1,8 +1,8 @@
 import asyncio
 
 import pytest
-from batcher import DynamicBatcher
 
+from batcher import DynamicBatcher
 from tests.conftest import FakeModel
 
 

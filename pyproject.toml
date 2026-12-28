@@ -11,6 +11,10 @@ extend-exclude = [".venv", "*.md"]   # never reformat code blocks in docs
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
+[tool.ruff.lint.isort]
+# The worker uses flat imports from its own folder.
+known-first-party = ["batcher", "jobs", "main", "metrics", "model", "tests"]
+
 [tool.pytest.ini_options]
 testpaths = ["worker/tests"]
 asyncio_mode = "auto"

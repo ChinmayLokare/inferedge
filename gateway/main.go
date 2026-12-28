@@ -19,6 +19,7 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 func main() {
 	initRedis()
 	initAdmission()
+	initHTTP()
 	initMetrics()
 
 	http.HandleFunc(

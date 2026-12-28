@@ -55,14 +55,8 @@ func createJobHandler(
 
 	var request JobRequest
 
-	if err := json.NewDecoder(
-		r.Body,
-	).Decode(&request); err != nil {
-		writeJSONError(
-			w,
-			http.StatusBadRequest,
-			"invalid JSON body",
-		)
+	if err := decodeJSONBody(w, r, &request); err != nil {
+		writeDecodeError(w, err)
 		return
 	}
 

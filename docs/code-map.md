@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-27 (M0, branch `m0-baseline`).
+Last checked against the code: 2026-12-27 (M1 step 1, branch `m1-hygiene`).
 
 ## 1. Services and their dependencies
 
@@ -39,6 +39,7 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/inference`, `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `tryAcquireAdmission`, `releaseAdmission`, `writeJSON`, `writeJSONError` | `ErrorResponse`, `admissionSlots` (buffered channel, size `ADMISSION_QUEUE_SIZE`, default 500) |
 | [cache.go](../gateway/cache.go) | `initRedis`, `normalizeText`, `cacheKey`, `getCachedInference`, `setCachedInference` | `CachedInference`, `redisClient` |
+| [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
 | [handlers.go](../gateway/handlers.go) | `inferenceHandler` | `InferenceRequest`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `InferenceResponse` |
 | [jobs.go](../gateway/jobs.go) | `createJobHandler`, `getJobHandler`, `newRequestID` | `JobRequest`, `JobCreateResponse`, `JobStatusResponse`, `QueueJob` |
 | [metrics.go](../gateway/metrics.go) | `initMetrics`, `metricsMiddleware`, `metricsHandler` | `statusRecorder`, metric vars (section 4) |
@@ -53,6 +54,7 @@ classDiagram
         batcher: DynamicBatcher or None
         job_processor: JobProcessor or None
         batching_enabled: bool
+        lifespan()
         startup_event()
         shutdown_event()
         health()
@@ -92,7 +94,7 @@ classDiagram
 
 | File | What it holds |
 |---|---|
-| [main.py](../worker/main.py) | FastAPI app; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
+| [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
 | [model.py](../worker/model.py) | `EmbeddingModel`, `MODEL_NAME`, `ONNX_PATH` |
 | [batcher.py](../worker/batcher.py) | `DynamicBatcher`, `BatchItem` |
 | [jobs.py](../worker/jobs.py) | `JobProcessor` |
@@ -123,7 +125,7 @@ sequenceDiagram
     participant M as EmbeddingModel
 
     C->>G: {"text": "..."}
-    G->>G: validate (405/400)
+    G->>G: validate (405/400; body over MAX_BODY_BYTES = 400)
     G->>G: tryAcquireAdmission()
     alt no free slot
         G-->>C: 503 server is busy
@@ -133,7 +135,7 @@ sequenceDiagram
         R-->>G: JSON embedding
         G-->>C: 200, cache_hit=true
     else miss
-        G->>W: POST /infer {"texts": [text]} (new http.Client, 10 s timeout)
+        G->>W: POST /infer {"texts": [text]} (shared workerClient, 10 s timeout)
         alt BATCHING_ENABLED
             W->>B: infer(text), waits on a Future
             B->>M: encode(batch) once 16 items or 10 ms
@@ -216,7 +218,7 @@ flowchart TB
         dgw --> sr["Service redis :6379"] --> dr["Deployment redis"]
         dwk --> sr
         dp["Deployment prometheus"] --> cmp["ConfigMap prometheus-config"]
-        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>ADMISSION_QUEUE_SIZE, URLs"]
+        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>ADMISSION_QUEUE_SIZE, MAX_BODY_BYTES,<br/>WORKER_MAX_IDLE_CONNS, URLs"]
         cm -.envFrom.-> dgw
         cm -.envFrom.-> dwk
     end

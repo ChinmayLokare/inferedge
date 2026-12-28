@@ -9,7 +9,6 @@ from metrics import (
     INFERENCE_QUEUE_DEPTH,
     INFERENCE_REQUESTS_TOTAL,
 )
-
 from model import EmbeddingModel
 
 

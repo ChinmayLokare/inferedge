@@ -71,8 +71,9 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 
 | Milestone | Status |
 |---|---|
-| M0 Baseline and skeleton | 🚧 in progress on `m0-baseline` |
-| M1 to M6 | not started |
+| M0 Baseline and skeleton | ✅ done 2026-12-27 on `m0-baseline` (CI green; not yet merged to `main`) |
+| M1 Fix and measure | next: plan awaiting approval |
+| M2 to M6 | not started |
 
 - **Deployed:** v1 on local Docker Desktop Kubernetes (namespace `inferedge`), ingress-nginx controller-v1.15.1.
 - **v1 baseline:** [bench/reports/baseline-v1.md](bench/reports/baseline-v1.md), 3 runs on 2026-12-27.

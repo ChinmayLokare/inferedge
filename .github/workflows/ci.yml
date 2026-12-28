@@ -1,9 +1,9 @@
 name: ci
 
 on:
-  push:
-    branches: [main]
+  push:            # every branch, so milestone branches are checked before a PR
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

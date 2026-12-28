@@ -68,3 +68,9 @@
 - **Cause:** an endpoint test used a batcher that was never started. With deadlines working, the expired request is dropped before it is queued, so nothing waits. With the check broken, the request was queued and waited forever on a batcher that never ran.
 - **Fix:** the endpoint test covers only the non-batching path; the batcher's own tests cover batching, and they wrap each wait in `asyncio.wait_for(..., 2)`. With the check broken, 2 tests now fail in under 7 seconds.
 - **Lesson:** a test for "this must not wait" needs its own time limit, or a regression shows up as a stuck CI job instead of a failure.
+
+### Problem 12: Deadlines alone turned overload into a collapse 📉 (fixed by step 6)
+- **Symptom:** after step 5, at 50 RPS with batching, successful requests per second fell from 30.3 [18.9 to 33.5] to 1.9 [1.6 to 2.8], and 96% failed (was 9%). Every request did end within about 0.5 s instead of 10 s ([bench/reports/m1-step5-deadlines.md](../bench/reports/m1-step5-deadlines.md)).
+- **Cause:** the worker only dropped a request whose deadline had already passed when inference would start. Under overload, queue wait plus a batch's inference time exceeds 500 ms, so almost every request it computed finished after the gateway had given up: all of the work, none of the value. Without batching it was worse: every request ran at once in its own thread and all of them missed the deadline together.
+- **Lesson:** a deadline bounds how long a client waits; it doesn't stop the server from doing useless work. You need admission (limit what is in flight to what can finish in time) alongside it.
+- **Fix:** step 6.

@@ -517,8 +517,7 @@ The benchmark automatically:
 Results are written to:
 
 ```text
-bench/benchmark_results.csv
-bench/benchmark_summary.txt
+bench/reports/<date>-<commit>/results.csv   (plus summary.txt and machine.txt)
 ```
 
 ---
@@ -728,8 +727,7 @@ inferedge/
 │
 ├── bench/
 │   ├── benchmark.py
-│   ├── benchmark_results.csv
-│   └── benchmark_summary.txt
+│   └── reports/            # one folder per run: results, summary, machine.txt
 │
 ├── deploy/
 │   └── k8s/

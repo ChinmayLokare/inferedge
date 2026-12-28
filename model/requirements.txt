@@ -1,0 +1,12 @@
+# Export and parity-check tools. Not needed by the worker image.
+# Install CPU-only PyTorch:
+#   uv pip install -r model/requirements.txt --index-strategy unsafe-best-match \
+#     --extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.16.0
+transformers==5.27.1
+tokenizers==0.23.3
+sentence-transformers==6.3.0
+onnxruntime==1.32.0
+onnx==1.24.0
+onnxscript==0.7.2   # torch.onnx.export imports it; missing = ModuleNotFoundError
+numpy==2.5.5

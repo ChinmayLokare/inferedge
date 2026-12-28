@@ -1,7 +1,11 @@
-fastapi
-uvicorn[standard]
-numpy
-redis
-prometheus-client
-transformers
-onnxruntime
+# Pinned to the versions in the image used for the M0 baseline (2026-12-27).
+# M1 migrates the worker to uv.
+fastapi==0.169.1
+uvicorn[standard]==0.58.0
+numpy==2.5.5
+redis==8.2.1
+prometheus-client==0.27.0
+pydantic==2.14.4
+transformers==5.27.1
+tokenizers==0.23.3
+onnxruntime==1.32.0

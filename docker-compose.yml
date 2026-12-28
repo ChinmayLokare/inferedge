@@ -1,20 +1,20 @@
 services:
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine
     ports:
-      - "6379:6379"
+      - "${REDIS_PORT:-6379}:6379"
 
   worker:
     build:
       context: .
       dockerfile: worker/Dockerfile
     ports:
-      - "8000:8000"
+      - "${WORKER_PORT:-8000}:8000"
     environment:
-      MAX_BATCH_SIZE: ${MAX_BATCH_SIZE}
-      MAX_WAIT_MS: ${MAX_WAIT_MS}
-      BATCHING_ENABLED: ${BATCHING_ENABLED}
-      REDIS_URL: ${REDIS_URL}
+      MAX_BATCH_SIZE: ${MAX_BATCH_SIZE:-16}
+      MAX_WAIT_MS: ${MAX_WAIT_MS:-10}
+      BATCHING_ENABLED: ${BATCHING_ENABLED:-true}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     depends_on:
       - redis
 
@@ -22,20 +22,20 @@ services:
     build:
       context: ./gateway
     ports:
-      - "8080:8080"
+      - "${GATEWAY_PORT:-8080}:8080"
     environment:
-      WORKER_URL: ${WORKER_URL}
-      REDIS_URL: ${REDIS_URL}
-      CACHE_ENABLED: ${CACHE_ENABLED}
-      ADMISSION_QUEUE_SIZE: ${ADMISSION_QUEUE_SIZE}
+      WORKER_URL: ${WORKER_URL:-http://worker:8000}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      CACHE_ENABLED: ${CACHE_ENABLED:-true}
+      ADMISSION_QUEUE_SIZE: ${ADMISSION_QUEUE_SIZE:-500}
     depends_on:
       - worker
       - redis
 
   prometheus:
-    image: prom/prometheus:latest
+    image: prom/prometheus:v3.17.0
     ports:
-      - "9090:9090"
+      - "${PROMETHEUS_PORT:-9090}:9090"
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     depends_on:

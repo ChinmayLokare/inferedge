@@ -1,9 +1,14 @@
 import asyncio
 import csv
+import datetime as dt
 import json
 import math
+import os
+import platform
 import subprocess
+import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,8 +21,15 @@ import aiohttp
 # Configuration
 # ============================================================
 
-TARGET_URL = "http://inferedge.local/v1/inference"
-PROMETHEUS_URL = "http://localhost:9091"
+TARGET_URL = os.getenv(
+    "BENCH_TARGET_URL",
+    "http://inferedge.local/v1/inference",
+)
+# Needs: kubectl port-forward -n inferedge svc/prometheus 9091:9090
+PROMETHEUS_URL = os.getenv(
+    "BENCH_PROMETHEUS_URL",
+    "http://localhost:9091",
+)
 
 NAMESPACE = "inferedge"
 WORKER_DEPLOYMENT = "worker"
@@ -34,8 +46,15 @@ PROMETHEUS_SETTLE_SECONDS = 6
 REQUEST_TIMEOUT_SECONDS = 15
 
 BENCH_DIR = Path(__file__).resolve().parent
-RESULTS_CSV = BENCH_DIR / "benchmark_results.csv"
-SUMMARY_FILE = BENCH_DIR / "benchmark_summary.txt"
+REPO_DIR = BENCH_DIR.parent
+REPORTS_DIR = BENCH_DIR / "reports"
+
+# Set in main() once the commit is known:
+# bench/reports/<date>-<commit>[-dirty]/
+RUN_DIR = REPORTS_DIR
+RESULTS_CSV = RUN_DIR / "results.csv"
+SUMMARY_FILE = RUN_DIR / "summary.txt"
+MACHINE_FILE = RUN_DIR / "machine.txt"
 
 
 # ============================================================
@@ -65,6 +84,15 @@ class BenchmarkResult:
     average_ms: float
     cache_hit_rate: float
     average_batch_size: float | None
+    # Share of requests that did not return 200.
+    error_rate: float = 0.0
+    # p95 over every request, failures included at the latency
+    # they failed after. p50/p95/p99 above cover successes only
+    # (the v1 definition), which hides overload.
+    p95_all_ms: float = 0.0
+    # e.g. "502:358" or "ServerTimeoutError:12" (status 0 = no
+    # HTTP response; the exception name is used instead).
+    failures_by_kind: str = ""
 
 
 # ============================================================
@@ -152,6 +180,16 @@ def print_result(result: BenchmarkResult):
     print(
         f"Failed         : "
         f"{result.failed_requests}"
+        f" ({result.error_rate:.2%})"
+        + (
+            f" [{result.failures_by_kind}]"
+            if result.failures_by_kind
+            else ""
+        )
+    )
+    print(
+        f"p95 incl. fails: "
+        f"{result.p95_all_ms:.2f} ms"
     )
     print(
         f"Achieved RPS   : "
@@ -189,7 +227,12 @@ def print_result(result: BenchmarkResult):
 # Kubernetes management
 # ============================================================
 
+CONFIG_CHANGED = False
+
+
 def set_batching(enabled: bool):
+    global CONFIG_CHANGED
+    CONFIG_CHANGED = True
     value = "true" if enabled else "false"
 
     print(
@@ -388,7 +431,7 @@ async def send_request(
             latency_ms=latency_ms,
             status=0,
             cache_hit=False,
-            error=str(exc),
+            error=type(exc).__name__,
         )
 
 
@@ -619,7 +662,22 @@ def build_result(
         else 0
     )
 
+    failure_kinds = Counter(
+        str(item.status) if item.status else (item.error or "unknown")
+        for item in request_results
+        if item.status != 200
+    )
+
     return BenchmarkResult(
+        error_rate=(failed_count / total if total else 0.0),
+        p95_all_ms=percentile(
+            [item.latency_ms for item in request_results],
+            95,
+        ),
+        failures_by_kind=";".join(
+            f"{kind}:{count}"
+            for kind, count in failure_kinds.most_common()
+        ),
         mode=mode,
         target_rps=target_rps,
         duration_seconds=duration_seconds,
@@ -675,6 +733,9 @@ def save_csv(
                 "p99_ms",
                 "cache_hit_rate",
                 "average_batch_size",
+                "error_rate",
+                "p95_all_ms",
+                "failures_by_kind",
             ]
         )
 
@@ -723,6 +784,9 @@ def save_csv(
                         is not None
                         else ""
                     ),
+                    round(result.error_rate, 4),
+                    round(result.p95_all_ms, 3),
+                    result.failures_by_kind,
                 ]
             )
 
@@ -748,6 +812,8 @@ def save_summary(
     lines = [
         "InferEdge Benchmark Summary",
         "=" * 60,
+        "p50/p95/p99 cover successful requests only (v1 definition).",
+        "'incl. failures' counts every request at the latency it ended.",
         "",
     ]
 
@@ -826,6 +892,24 @@ def save_summary(
                     "Average batch size: "
                     f"{batching.average_batch_size or 0:.2f}"
                 ),
+                (
+                    "No batching error rate: "
+                    f"{no_batch.error_rate:.2%} "
+                    f"[{no_batch.failures_by_kind or 'none'}]"
+                ),
+                (
+                    "Batching error rate: "
+                    f"{batching.error_rate:.2%} "
+                    f"[{batching.failures_by_kind or 'none'}]"
+                ),
+                (
+                    "No batching p95 incl. failures: "
+                    f"{no_batch.p95_all_ms:.2f} ms"
+                ),
+                (
+                    "Batching p95 incl. failures: "
+                    f"{batching.p95_all_ms:.2f} ms"
+                ),
                 "",
             ]
         )
@@ -858,6 +942,10 @@ def save_summary(
                 (
                     "Achieved throughput: "
                     f"{cache_result.achieved_rps:.2f} RPS"
+                ),
+                (
+                    "Error rate: "
+                    f"{cache_result.error_rate:.2%}"
                 ),
                 "",
             ]
@@ -966,7 +1054,138 @@ async def benchmark_configuration(
 # Main benchmark
 # ============================================================
 
+def git_output(*args: str) -> str:
+    try:
+        return subprocess.run(
+            ["git", *args],
+            cwd=REPO_DIR,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def optional_output(command: list[str]) -> str:
+    try:
+        return subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        ).stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def prepare_run_dir() -> None:
+    """Point the output files at bench/reports/<date>-<commit>[-dirty]/."""
+    global RUN_DIR, RESULTS_CSV, SUMMARY_FILE, MACHINE_FILE
+
+    commit = git_output("rev-parse", "--short", "HEAD")
+    dirty = git_output("status", "--porcelain", "--untracked-files=no")
+    name = f"{dt.date.today().isoformat()}-{commit}"
+
+    if dirty and dirty != "unknown":
+        name += "-dirty"
+
+    RUN_DIR = REPORTS_DIR / name
+    RUN_DIR.mkdir(parents=True, exist_ok=True)
+    RESULTS_CSV = RUN_DIR / "results.csv"
+    SUMMARY_FILE = RUN_DIR / "summary.txt"
+    MACHINE_FILE = RUN_DIR / "machine.txt"
+
+
+def save_machine_info() -> None:
+    """Record what the numbers were measured on."""
+    cpu_name = platform.processor()
+    ram = "unknown"
+
+    if sys.platform == "win32":
+        cpu_name = optional_output(
+            ["powershell", "-NoProfile", "-Command",
+             "(Get-CimInstance Win32_Processor).Name"]
+        )
+        ram = optional_output(
+            ["powershell", "-NoProfile", "-Command",
+             "[math]::Round((Get-CimInstance Win32_ComputerSystem)"
+             ".TotalPhysicalMemory / 1GB, 1)"]
+        ) + " GiB"
+
+    docker_vm = optional_output(
+        ["docker", "info", "--format",
+         "{{.NCPU}} CPUs, {{.MemTotal}} bytes memory, "
+         "server {{.ServerVersion}}"]
+    )
+    k8s_version = optional_output(
+        ["kubectl", "version", "-o", "json"]
+    )
+    try:
+        k8s_version = json.loads(k8s_version)["serverVersion"]["gitVersion"]
+    except Exception:
+        pass
+
+    configmap = optional_output(
+        ["kubectl", "get", "configmap", CONFIGMAP, "-n", NAMESPACE,
+         "-o", "jsonpath={.data}"]
+    )
+    worker_resources = optional_output(
+        ["kubectl", "get", "deployment", WORKER_DEPLOYMENT, "-n", NAMESPACE,
+         "-o", "jsonpath={.spec.template.spec.containers[0].resources}"]
+    )
+
+    lines = [
+        f"date: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
+        f"commit: {git_output('rev-parse', 'HEAD')}",
+        f"branch: {git_output('rev-parse', '--abbrev-ref', 'HEAD')}",
+        f"uncommitted changes to tracked files: "
+        f"{'yes' if RUN_DIR.name.endswith('-dirty') else 'no'}",
+        f"os: {platform.platform()}",
+        f"cpu: {cpu_name}",
+        f"logical cpus (host): {os.cpu_count()}",
+        f"ram (host): {ram}",
+        f"docker desktop vm: {docker_vm}",
+        f"kubernetes: {k8s_version} (context "
+        f"{optional_output(['kubectl', 'config', 'current-context'])})",
+        f"python: {platform.python_version()}, aiohttp {aiohttp.__version__}",
+        f"target: {TARGET_URL}",
+        f"rates: {RATES}, duration per run: {TEST_DURATION_SECONDS} s, "
+        f"client timeout: {REQUEST_TIMEOUT_SECONDS} s",
+        f"configmap at start: {configmap}",
+        f"worker resources: {worker_resources}",
+    ]
+
+    MACHINE_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+async def preflight(session: aiohttp.ClientSession) -> None:
+    """Fail fast, with the fix, if the target or Prometheus is unreachable."""
+    health_url = TARGET_URL.rsplit("/v1/", 1)[0] + "/healthz"
+    checks = [
+        (health_url, "Is the stack deployed? kubectl get pods -n inferedge"),
+        (f"{PROMETHEUS_URL}/-/ready",
+         "Start: kubectl port-forward -n inferedge svc/prometheus 9091:9090"),
+    ]
+
+    for url, hint in checks:
+        try:
+            async with session.get(url) as response:
+                if response.status == 200:
+                    continue
+                problem = f"HTTP {response.status}"
+        except Exception as exc:
+            problem = type(exc).__name__
+
+        print(f"PRE-FLIGHT FAILED: {url} ({problem})\n  {hint}")
+        raise SystemExit(1)
+
+
 async def main():
+    prepare_run_dir()
+    save_machine_info()
+
     print(
         "\n"
         "============================================================\n"
@@ -989,6 +1208,7 @@ async def main():
         timeout=timeout,
         connector=connector,
     ) as session:
+        await preflight(session)
 
         # ----------------------------------------------------
         # Phase 1: ONNX without dynamic batching
@@ -1092,13 +1312,13 @@ if __name__ == "__main__":
     finally:
         # Always leave the project in the normal
         # production configuration.
-        print(
-            "\nRestoring "
-            "BATCHING_ENABLED=true..."
-        )
-
         try:
-            set_batching(True)
+            if CONFIG_CHANGED:
+                print(
+                    "\nRestoring "
+                    "BATCHING_ENABLED=true..."
+                )
+                set_batching(True)
 
         except Exception as exc:
             print(

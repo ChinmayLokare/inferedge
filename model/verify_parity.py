@@ -1,3 +1,5 @@
+import sys
+import tomllib
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +12,7 @@ MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
 BASE_DIR = Path(__file__).resolve().parent
 ONNX_PATH = BASE_DIR / "minilm.onnx"
+THRESHOLDS_PATH = BASE_DIR / "parity.toml"
 
 
 def mean_pooling(last_hidden_state, attention_mask):
@@ -43,7 +46,11 @@ def normalize(embeddings):
     )
 
 
-def main():
+def main() -> int:
+    thresholds = tomllib.loads(THRESHOLDS_PATH.read_text())
+    max_allowed = float(thresholds["max_abs_diff"])
+    min_cosine = float(thresholds["min_cosine"])
+
     texts = [
         "Motor bearing overheating",
         "Pump pressure dropped below threshold",
@@ -113,6 +120,17 @@ def main():
     for text, similarity in zip(texts, cosine_similarities):
         print(f"{similarity:.8f}  |  {text}")
 
+    worst_cosine = float(np.min(cosine_similarities))
+    passed = max_difference <= max_allowed and worst_cosine >= min_cosine
+
+    print(
+        f"\nThresholds: max_abs_diff <= {max_allowed}, "
+        f"min_cosine >= {min_cosine}"
+    )
+    print("PARITY PASSED" if passed else "PARITY FAILED")
+
+    return 0 if passed else 1
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

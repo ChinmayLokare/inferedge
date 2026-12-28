@@ -1,0 +1,3 @@
+# Thresholds for model/verify_parity.py. The check fails (exit 1) if either is crossed.
+max_abs_diff = 1e-4      # largest allowed |pytorch - onnx| over all embedding values
+min_cosine = 0.9999      # smallest allowed cosine similarity per sentence

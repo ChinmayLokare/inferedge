@@ -18,6 +18,7 @@
 ### Problem 3: The cache workload got slightly slower (open)
 - **Symptom:** after step 1, the cache workload's p95 rose from 71 [49 to 75] ms to 82 [77 to 122] ms; the ranges don't overlap.
 - **Cause:** unknown. Watching it in the next steps' runs before guessing.
+- **Update (step 3):** step 1 re-run on 2026-12-28 gives 85 [60 to 91] ms, close to its first 82, and step 3 gives 87 [56 to 132] ms ([bench/reports/m1-step3-cache-key.md](../bench/reports/m1-step3-cache-key.md)). The baseline's 71 was not re-run, so whether step 1 changed it is still unknown.
 
 ### Problem 4: YAML turned a checksum into a number 🔢
 - **Symptom:** a registry test with an all-zero checksum crashed with `TypeError: 'int' object is not subscriptable` instead of reporting a mismatch.
@@ -41,3 +42,9 @@
 - **Symptom:** after step 3 changed the worker's output to float32, `make parity` still passed, but it would have passed whatever the worker did.
 - **Cause:** [model/verify_parity.py](../model/verify_parity.py) has its own copy of mean pooling and normalization instead of calling `EmbeddingModel.encode`.
 - **Fix (planned):** make the parity check call the worker's `encode`, so the gate tests what is served. Checked by hand for step 3: max difference from PyTorch 0.00000013.
+
+### Problem 8: The machine ran out of memory, and the benchmark blamed the code 🧠
+- **Symptom:** step 3's first 3 runs were slower everywhere: at 50 RPS with batching, achieved throughput fell from 38.2 to 21.3 RPS with 36% failed, and even 10 RPS got slower. The cache change can't slow down light load.
+- **Cause:** the laptop was out of memory. Right after the runs Windows showed about 245 MB available, 3.2 GB in memory compression and about 25,000 pages/s of paging. Nothing in `machine.txt` recorded this, so step 1's runs couldn't be compared on it.
+- **Fix:** the benchmark now records free memory and paging at the start and end of each run ([bench/benchmark.py](../bench/benchmark.py) `host_memory`). Step 1 and step 3 were then re-run alternating (step 1, step 3, step 1, …) on the same cluster, with `BENCH_DEPLOYED_COMMIT` naming the deployed commit.
+- **Result:** no measurable change from step 3; every range overlaps (50 RPS batching: 34.8 [15.7 to 36.9] vs 36.3 [35.6 to 42.0] RPS). The first runs are kept, marked as not used. Lesson: check free memory before a benchmark, and compare against a control run under the same conditions instead of an old run.

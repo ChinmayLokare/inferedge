@@ -1,0 +1,1 @@
+NOT USED for comparisons: measured while the host had about 245 MB of memory free and heavy paging (about 25,000 pages/s, checked by hand right after the runs). See ../m1-step3-cache-key.md.

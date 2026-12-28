@@ -120,4 +120,5 @@ Autopilot scenario commands get added in M4 and M5.
 - **Export fails with `No module named 'onnxscript'`:** install `model/requirements.txt` (`make dev`).
 - **`go test -race` fails on Windows:** it needs cgo and a C compiler. Plain `make test` skips `-race`; CI runs it.
 - **Benchmark says PRE-FLIGHT FAILED for :9091:** start the Prometheus port-forward above.
+- **Benchmark slower everywhere, even at 10 RPS:** check free memory first (`host memory` in each run's `machine.txt`). Under about 500 MB free the laptop pages and every number gets worse. Close apps, then compare against a control: deploy the old images and the new ones in turn and set `BENCH_DEPLOYED_COMMIT` (see `bench/reports/m1-step3-cache-key.md`).
 - **ingress-nginx is retired upstream** (last release 2026-03-19). Fine for local work; choose a replacement when the Helm chart is built in M2.

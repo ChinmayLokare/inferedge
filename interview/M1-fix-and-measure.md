@@ -4,10 +4,11 @@
 
 ## Level N: Problems we hit and how we fixed them ⭐ 🔴
 
-### Problem 1: Two size limits, and the outer one answers in HTML 🧱 (open, step 4)
+### Problem 1: Two size limits, and the outer one answers in HTML 🧱
 - **Symptom:** after step 1, a 1.1 MB request through `http://inferedge.local` got `413 Request Entity Too Large` as an nginx HTML page, not the gateway's JSON error.
 - **Cause:** ingress-nginx has its own default body limit of 1 MB, the same as the gateway's new `MAX_BODY_BYTES`, so nginx rejects first. Sent to the gateway directly (port-forward), the same body got `400 {"error":"request body too large"}`.
-- **Fix (planned, step 4):** set the ingress limit a little above the gateway's (`nginx.ingress.kubernetes.io/proxy-body-size`), so clients always get the API's own JSON error format. Keep the gateway limit as the real one.
+- **Fix (step 4):** the ingress limit is now 2 MB (`nginx.ingress.kubernetes.io/proxy-body-size: "2m"` in [deploy/k8s/ingress.yaml](../deploy/k8s/ingress.yaml)), above the gateway's 1 MiB, so the gateway's limit is the real one.
+- **Result:** a 1.1 MB body through `inferedge.local` now gets `400 {"error":{"code":"body_too_large",...}}` as JSON. A 3 MB body still gets nginx's HTML 413: some outer limit always exists, and it answers in its own format. Making nginx answer in JSON needs custom error pages, left for the M2 ingress replacement.
 
 ### Problem 2: The "no connection reuse" gap was described wrong, and fixing it fixed more than expected 🔌
 - **Symptom:** the design doc said v1 had "no connection reuse" because it built a new `http.Client` per request.
@@ -48,3 +49,15 @@
 - **Cause:** the laptop was out of memory. Right after the runs Windows showed about 245 MB available, 3.2 GB in memory compression and about 25,000 pages/s of paging. Nothing in `machine.txt` recorded this, so step 1's runs couldn't be compared on it.
 - **Fix:** the benchmark now records free memory and paging at the start and end of each run ([bench/benchmark.py](../bench/benchmark.py) `host_memory`). Step 1 and step 3 were then re-run alternating (step 1, step 3, step 1, …) on the same cluster, with `BENCH_DEPLOYED_COMMIT` naming the deployed commit.
 - **Result:** no measurable change from step 3; every range overlaps (50 RPS batching: 34.8 [15.7 to 36.9] vs 36.3 [35.6 to 42.0] RPS). The first runs are kept, marked as not used. Lesson: check free memory before a benchmark, and compare against a control run under the same conditions instead of an old run.
+
+### Problem 9: The worker silently dropped blank texts, which would have shifted results 🔀
+- **Symptom:** found while building `/v1/embed` (step 4). The worker's `/infer` removed blank texts before embedding: `["pump", " ", "fan"]` gave 2 results.
+- **Cause:** v1 only ever sent one text, so dropping a blank meant an empty request, which it rejected. With a list, the gateway matches results to texts by position, so a dropped blank would move `fan`'s embedding into the blank's place without any error.
+- **Fix:** the gateway rejects blank texts (`400 invalid_input`, naming the index) before calling the worker, and the worker now rejects them too instead of dropping them. The gateway also checks that it got exactly one result per text it sent (`502 worker_error`).
+- **Result:** tests cover a blank among other texts on both sides, and a worker that returns too few results.
+
+### Problem 10: A test that couldn't fail 🧪
+- **Symptom:** the first mixed hit-and-miss test passed even after breaking the code on purpose (putting each worker result at its position in the worker call instead of its position in the request).
+- **Cause:** in the test the only miss was the first text, where both positions are 0.
+- **Fix:** the miss is now second, after a hit. The same broken code now fails with `embeddings out of order: [[31 0] []]`.
+- **Lesson:** break the code on purpose once for each new test that guards something subtle; a test that passes on broken code proves nothing.

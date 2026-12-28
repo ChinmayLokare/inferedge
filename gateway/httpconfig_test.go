@@ -135,3 +135,17 @@ func TestWorkerConnectionsAreReused(t *testing.T) {
 		t.Errorf("worker saw %d new connections for 5 sequential requests, want 1", got)
 	}
 }
+
+func TestInitHTTPReadsLimitsAndModel(t *testing.T) {
+	t.Setenv("MAX_TEXTS", "8")
+	t.Setenv("MAX_TEXT_BYTES", "100")
+	t.Setenv("DEFAULT_MODEL", "other-model")
+	initHTTP()
+	t.Cleanup(func() {
+		maxTexts, maxTextBytes, defaultModel = defaultMaxTexts, defaultMaxTextBytes, "test-model"
+	})
+
+	if maxTexts != 8 || maxTextBytes != 100 || defaultModel != "other-model" {
+		t.Errorf("got maxTexts=%d maxTextBytes=%d defaultModel=%q", maxTexts, maxTextBytes, defaultModel)
+	}
+}

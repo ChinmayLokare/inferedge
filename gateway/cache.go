@@ -134,10 +134,10 @@ func setCachedEmbedding(ctx context.Context, key string, embedding []float64) er
 	return redisClient.Set(ctx, key, encodeEmbedding(embedding), cacheTTL).Err()
 }
 
-// lookupCache returns the cached embedding for text under the model the
-// workers last reported. Redis errors and bad values count as misses.
-func lookupCache(ctx context.Context, text string) ([]float64, bool) {
-	m := currentModel.Load()
+// lookupCache returns the cached embedding for text under model m, the
+// model the workers last reported (nil if none yet). Redis errors and bad
+// values count as misses.
+func lookupCache(ctx context.Context, m *modelInfo, text string) ([]float64, bool) {
 	if m == nil {
 		cacheSkippedTotal.WithLabelValues("model_unknown").Inc()
 		return nil, false

@@ -7,10 +7,6 @@ import (
 	"strconv"
 )
 
-type ErrorResponse struct {
-	Error string `json:"error"`
-}
-
 var admissionSlots chan struct{}
 
 func initAdmission() {
@@ -43,14 +39,4 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.WriteHeader(status)
 
 	_ = json.NewEncoder(w).Encode(data)
-}
-
-func writeJSONError(w http.ResponseWriter, status int, message string) {
-	writeJSON(
-		w,
-		status,
-		ErrorResponse{
-			Error: message,
-		},
-	)
 }

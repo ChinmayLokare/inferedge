@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-27 (M1 step 2, branch `m1-offline-model`).
+Last checked against the code: 2026-12-28 (M1 step 4, branch `m1-embed-api`).
 
 ## 1. Services and their dependencies
 
@@ -36,11 +36,12 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 
 | File | Functions | Types and globals |
 |---|---|---|
-| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/inference`, `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
-| [admission.go](../gateway/admission.go) | `initAdmission`, `tryAcquireAdmission`, `releaseAdmission`, `writeJSON`, `writeJSONError` | `ErrorResponse`, `admissionSlots` (buffered channel, size `ADMISSION_QUEUE_SIZE`, default 500) |
+| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
+| [admission.go](../gateway/admission.go) | `initAdmission`, `tryAcquireAdmission`, `releaseAdmission`, `writeJSON` | `admissionSlots` (buffered channel, size `ADMISSION_QUEUE_SIZE`, default 500) |
+| [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` |
 | [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
 | [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
-| [handlers.go](../gateway/handlers.go) | `inferenceHandler` | `InferenceRequest`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `InferenceResponse` |
+| [handlers.go](../gateway/handlers.go) | `embedHandler`, `inferenceHandler` (v1 alias), `embedTexts` (shared core), `validateTexts`, `resolveModel`, `callWorker`, `admit` | `EmbedRequest`, `EmbedResponse`, `ModelRef`, `Timing`, `InferenceRequest`, `InferenceResponse`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `embedResult`; limits `maxTexts` (`MAX_TEXTS`, 64), `maxTextBytes` (`MAX_TEXT_BYTES`, 8 KiB), `defaultModel` (`DEFAULT_MODEL`) |
 | [jobs.go](../gateway/jobs.go) | `createJobHandler`, `getJobHandler`, `newRequestID` | `JobRequest`, `JobCreateResponse`, `JobStatusResponse`, `QueueJob` |
 | [metrics.go](../gateway/metrics.go) | `initMetrics`, `metricsMiddleware`, `metricsHandler` | `statusRecorder`, metric vars (section 4) |
 
@@ -116,39 +117,41 @@ classDiagram
 
 ## 3. User-facing flows
 
-### Synchronous inference (`POST /v1/inference`)
+### Embedding (`POST /v1/embed`, and the v1 alias `POST /v1/inference`)
+
+Both handlers call `embedTexts`. The alias takes `{"text"}` and answers in the v1 shape (`embedding`, `inference_ms`, `cache_hit`).
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant G as gateway inferenceHandler
+    participant G as gateway embedHandler
     participant R as Redis
     participant W as worker /infer
     participant B as DynamicBatcher
     participant M as EmbeddingModel
 
-    C->>G: {"text": "..."}
-    G->>G: validate (405/400; body over MAX_BODY_BYTES = 400)
-    G->>G: tryAcquireAdmission()
-    alt no free slot
-        G-->>C: 503 server is busy
+    C->>G: {"texts": [...], "model"?}
+    G->>G: decode (body over MAX_BODY_BYTES = 400 body_too_large)
+    G->>G: resolveModel (400 unknown_model), validateTexts (trim; 1 to 64 items,<br/>none blank, each at most 8 KiB; 400 invalid_input / text_too_large)
+    G->>G: admit() (503 overloaded + Retry-After)
+    loop each text, one model snapshot per request
+        G->>R: GET cache:{model}:{version}:{hash}<br/>(skipped until a worker has reported its model)
     end
-    G->>R: GET cache:{model}:{version}:{sha256(normalize(text))}<br/>(skipped until a worker has reported its model)
-    alt hit
-        R-->>G: float32 bytes
-        G-->>C: 200, cache_hit=true, inference_ms=0
-    else miss
-        G->>W: POST /infer {"texts": [text]} (shared workerClient, 10 s timeout)
+    alt every text hit
+        G-->>C: 200, cache_hits all true, timing 0
+    else some misses
+        G->>W: POST /infer {"texts": [misses only]} (shared workerClient, 10 s timeout)
         alt BATCHING_ENABLED
-            W->>B: infer(text), waits on a Future
+            W->>B: infer(text) per text, waits on Futures
             B->>M: encode(batch) once 16 items or 10 ms
         else
             W->>M: encode(texts) in a thread
         end
         W-->>G: {"results": [...], "model", "model_version", "normalization"}
+        G->>G: check one result per miss (502 worker_error), model matches (502 model_mismatch)
         G->>G: currentModel = what the worker reported
-        G->>R: SET cache:{model}:{version}:..., TTL CACHE_TTL_SECONDS
-        G-->>C: 200, cache_hit=false
+        G->>R: SET each miss, TTL CACHE_TTL_SECONDS
+        G-->>C: 200 {"request_id", "model", "embeddings" (request order), "cache_hits", "timing"}
     end
 ```
 
@@ -217,14 +220,14 @@ flowchart TB
         ctrl["ingress-nginx-controller<br/>LoadBalancer localhost:80"]
     end
     subgraph ns["namespace inferedge"]
-        ing["Ingress inferedge-ingress<br/>host inferedge.local"] --> sgw["Service gateway :8080"]
+        ing["Ingress inferedge-ingress<br/>host inferedge.local, proxy-body-size 2m"] --> sgw["Service gateway :8080"]
         sgw --> dgw["Deployment gateway<br/>image inferedge-gateway:local<br/>cpu 100m to 500m"]
         dgw --> swk["Service worker :8000"]
         swk --> dwk["Deployment worker<br/>image inferedge-worker:local<br/>cpu 250m to 1500m, mem 512Mi to 2Gi"]
         dgw --> sr["Service redis :6379"] --> dr["Deployment redis"]
         dwk --> sr
         dp["Deployment prometheus"] --> cmp["ConfigMap prometheus-config"]
-        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>ADMISSION_QUEUE_SIZE, MAX_BODY_BYTES,<br/>WORKER_MAX_IDLE_CONNS, URLs"]
+        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>ADMISSION_QUEUE_SIZE, MAX_BODY_BYTES,<br/>MAX_TEXTS, MAX_TEXT_BYTES, DEFAULT_MODEL,<br/>CACHE_TTL_SECONDS, WORKER_MAX_IDLE_CONNS, URLs"]
         cm -.envFrom.-> dgw
         cm -.envFrom.-> dwk
     end

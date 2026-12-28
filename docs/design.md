@@ -96,7 +96,7 @@ v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design
 | New `http.Client` per request on Go's default transport       | `gateway/handlers.go`  | Only 2 idle connections kept per host, so under load most requests open a new connection. **Fixed in M1 step 1**; batching at 50 RPS went from 18.3 to 38.2 RPS achieved (bench/reports/m1-step1-hygiene.md) |
 | Async jobs call `model.encode` directly                       | `worker/jobs.py`       | Jobs bypass the batcher and compete with live traffic for CPU                  |
 | `BLPOP` queue with no acknowledgement                         | `worker/jobs.py`       | A worker crash loses the job, which shows `running` until its key expires      |
-| No request body size limit                                    | Gateway handlers       | One large request can exhaust memory                                           |
+| No request body size limit                                    | Gateway handlers       | One large request can exhaust memory. **Fixed in M1 step 1** (1 MiB) **and step 4** (64 texts of at most 8 KiB; ingress limit raised to 2 MB so the gateway's JSON error answers) |
 | Model files not in git; tokenizer downloaded at startup       | `worker/model.py`      | A fresh clone can't start without running the export and reaching Hugging Face. **Fixed in M1 step 2**: tokenizer baked into the image, `models/registry.yaml` with pinned revision and checksums, worker starts with `--network none` |
 | Cache key has no model or version                             | `gateway/cache.go`     | Unsafe once more than one model or version is served. **Fixed in M1 step 3**: key is `cache:{model}:{version}:{hash}`, with the model and version reported by the worker |
 | Embeddings cached as JSON float64                             | `gateway/cache.go`     | 8,075 bytes for the running example versus 1,536 as float32 (5.3x). **Fixed in M1 step 3** |
@@ -147,6 +147,8 @@ flowchart TB
 ### 7.1 API
 
 v1 endpoints (`/v1/inference`, `/v1/jobs`) stay as aliases until M2 is finished.
+
+**Built in M1 step 4:** `POST /v1/embed` with `texts` and `model` (only the default model is served until multi-model serving), the limits below, and the error body on every endpoint. `lane` and `deadline_ms` are accepted and ignored until steps 5 and 7. `/v1/inference` runs the same code and keeps the v1 response shape. Worker failures return `502` with codes `worker_unavailable`, `worker_error` or `model_mismatch`. The ingress allows bodies up to 2 MB so the gateway's JSON `400 body_too_large` answers bodies between 1 and 2 MB; above 2 MB nginx still answers with its own HTML `413`.
 
 ```text
 POST /v1/embed

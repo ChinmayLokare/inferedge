@@ -41,17 +41,26 @@ def test_infer_reports_the_model_that_served_it(client):
         ({"texts": []}, 422),  # schema: at least one item
         ({}, 422),  # schema: texts required
         ({"texts": ["  ", ""]}, 400),  # only blank texts
+        ({"texts": ["pump", " "]}, 400),  # one blank text among others
     ],
 )
 def test_infer_rejects_bad_input(client, body, status):
     assert client.post("/infer", json=body).status_code == status
 
 
-def test_infer_strips_and_drops_blank_texts(client, fake_model):
-    response = client.post("/infer", json={"texts": ["  pump  ", "   "]})
+def test_infer_strips_texts(client, fake_model):
+    response = client.post("/infer", json={"texts": ["  pump  ", "fan"]})
 
     assert response.status_code == 200
-    assert fake_model.batches == [["pump"]]
+    assert fake_model.batches == [["pump", "fan"]]
+
+
+def test_infer_rejects_blank_texts_without_calling_the_model(client, fake_model):
+    response = client.post("/infer", json={"texts": ["pump", "   ", "fan"]})
+
+    assert response.status_code == 400
+    assert "[1]" in response.json()["detail"]
+    assert fake_model.batches == []
 
 
 def test_infer_returns_503_before_model_loads(monkeypatch):

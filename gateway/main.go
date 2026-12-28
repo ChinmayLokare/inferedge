@@ -23,6 +23,15 @@ func main() {
 	initMetrics()
 
 	http.HandleFunc(
+		"/v1/embed",
+		metricsMiddleware(
+			"/v1/embed",
+			embedHandler,
+		),
+	)
+
+	// v1 alias, kept until M2 is finished (design.md section 7.1).
+	http.HandleFunc(
 		"/v1/inference",
 		metricsMiddleware(
 			"/v1/inference",

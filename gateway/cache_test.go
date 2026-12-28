@@ -143,11 +143,8 @@ func TestDecodeEmbeddingRejectsBadLength(t *testing.T) {
 }
 
 func TestLookupCacheSkipsUntilModelKnown(t *testing.T) {
-	currentModel.Store(nil)
-	t.Cleanup(func() { currentModel.Store(nil) })
-
 	// No Redis needed: with no model known, lookup must not touch Redis.
-	if _, hit := lookupCache(context.Background(), "pump"); hit {
+	if _, hit := lookupCache(context.Background(), nil, "pump"); hit {
 		t.Error("lookup hit before any worker reported its model")
 	}
 }

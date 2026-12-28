@@ -1,7 +1,12 @@
 package main
 
+// POST /v1/embed (design.md section 7.1) and its v1 alias POST /v1/inference.
+// Both run embedTexts: validate, look each text up in the cache, send only
+// the misses to the worker in one call, cache what comes back.
+
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,10 +14,57 @@ import (
 	"strings"
 )
 
+// Limits and the default model; set from the ConfigMap in initHTTP.
+const (
+	defaultMaxTexts     = 64
+	defaultMaxTextBytes = 8 << 10 // 8 KiB per text
+	defaultModelName    = "minilm-l6-v2"
+)
+
+var (
+	maxTexts     = defaultMaxTexts
+	maxTextBytes = defaultMaxTextBytes
+	defaultModel = defaultModelName
+)
+
+// v1 shapes, kept for /v1/inference.
 type InferenceRequest struct {
 	Text string `json:"text"`
 }
 
+type InferenceResponse struct {
+	RequestID   string    `json:"request_id"`
+	Embedding   []float64 `json:"embedding"`
+	InferenceMS float64   `json:"inference_ms"`
+	CacheHit    bool      `json:"cache_hit"`
+}
+
+// /v1/embed shapes. Unknown fields (lane, deadline_ms) are ignored until the
+// steps that add them.
+type EmbedRequest struct {
+	Texts []string `json:"texts"`
+	Model string   `json:"model"`
+}
+
+type ModelRef struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type Timing struct {
+	QueueMS     float64 `json:"queue_ms"`
+	InferenceMS float64 `json:"inference_ms"`
+}
+
+type EmbedResponse struct {
+	RequestID  string      `json:"request_id"`
+	Model      ModelRef    `json:"model"`
+	Embeddings [][]float64 `json:"embeddings"`
+	CacheHits  []bool      `json:"cache_hits"`
+	Timing     Timing      `json:"timing"`
+}
+
+// Worker /infer shapes.
 type WorkerRequest struct {
 	Texts []string `json:"texts"`
 }
@@ -33,209 +85,244 @@ type WorkerResponse struct {
 	Normalization string `json:"normalization"`
 }
 
-type InferenceResponse struct {
-	RequestID   string    `json:"request_id"`
-	Embedding   []float64 `json:"embedding"`
-	InferenceMS float64   `json:"inference_ms"`
-	CacheHit    bool      `json:"cache_hit"`
+// embedResult is what embedTexts returns to either handler.
+type embedResult struct {
+	Embeddings [][]float64
+	CacheHits  []bool
+	Model      modelInfo
+	Timing     Timing
 }
 
-func inferenceHandler(
-	w http.ResponseWriter,
-	r *http.Request,
-) {
+// validateTexts trims each text in place and checks the limits.
+func validateTexts(texts []string) *apiError {
+	if len(texts) == 0 || len(texts) > maxTexts {
+		return &apiError{http.StatusBadRequest, "invalid_input",
+			fmt.Sprintf("texts must have 1 to %d items, got %d", maxTexts, len(texts))}
+	}
+	for i := range texts {
+		texts[i] = strings.TrimSpace(texts[i])
+		if texts[i] == "" {
+			return &apiError{http.StatusBadRequest, "invalid_input", fmt.Sprintf("texts[%d] is blank", i)}
+		}
+		if len(texts[i]) > maxTextBytes {
+			return &apiError{http.StatusBadRequest, "text_too_large",
+				fmt.Sprintf("texts[%d] is %d bytes; the limit is %d", i, len(texts[i]), maxTextBytes)}
+		}
+	}
+	return nil
+}
+
+// resolveModel returns the model to use, or an error for one not served.
+func resolveModel(requested string) (string, *apiError) {
+	if requested == "" || requested == defaultModel {
+		return defaultModel, nil
+	}
+	return "", &apiError{http.StatusBadRequest, "unknown_model",
+		fmt.Sprintf("model %q is not served; available: %s", requested, defaultModel)}
+}
+
+func cacheEnabled() bool {
+	return os.Getenv("CACHE_ENABLED") != "false"
+}
+
+// embedTexts embeds already-validated texts with the named model.
+func embedTexts(ctx context.Context, model string, texts []string) (*embedResult, *apiError) {
+	result := &embedResult{
+		Embeddings: make([][]float64, len(texts)),
+		CacheHits:  make([]bool, len(texts)),
+	}
+
+	var missIdx []int
+	useCache := cacheEnabled()
+	// One snapshot for the whole request, so a rollout mid-request can't
+	// mix embeddings from two versions.
+	known := currentModel.Load()
+
+	for i, text := range texts {
+		if useCache {
+			if known == nil || known.Name == model {
+				if embedding, hit := lookupCache(ctx, known, text); hit {
+					cacheHitsTotal.Inc()
+					result.Embeddings[i] = embedding
+					result.CacheHits[i] = true
+					continue
+				}
+			}
+			cacheMissesTotal.Inc()
+		}
+		missIdx = append(missIdx, i)
+	}
+
+	if len(missIdx) == 0 {
+		result.Model = *known // every text hit, so known is set
+		return result, nil
+	}
+
+	misses := make([]string, len(missIdx))
+	for j, i := range missIdx {
+		misses[j] = texts[i]
+	}
+
+	worker, apiErr := callWorker(ctx, misses)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+
+	served := modelInfo{
+		Name:          worker.Model,
+		Version:       worker.ModelVersion,
+		Normalization: worker.Normalization,
+	}
+	currentModel.Store(&served)
+
+	if served.Name != model {
+		return nil, &apiError{http.StatusBadGateway, "model_mismatch",
+			fmt.Sprintf("asked for model %q, worker served %q", model, served.Name)}
+	}
+	result.Model = served
+
+	for j, i := range missIdx {
+		r := worker.Results[j]
+		result.Embeddings[i] = r.Embedding
+		result.Timing.QueueMS = max(result.Timing.QueueMS, r.QueueWaitMS)
+		result.Timing.InferenceMS = max(result.Timing.InferenceMS, r.InferenceMS)
+		if useCache {
+			storeCache(ctx, served, texts[i], r.Embedding)
+		}
+	}
+
+	return result, nil
+}
+
+func workerURL() string {
+	if url := os.Getenv("WORKER_URL"); url != "" {
+		return url
+	}
+	return "http://localhost:8000"
+}
+
+// callWorker sends texts to the worker and checks it answered one result each.
+func callWorker(ctx context.Context, texts []string) (*WorkerResponse, *apiError) {
+	payload, err := json.Marshal(WorkerRequest{Texts: texts})
+	if err != nil {
+		return nil, &apiError{http.StatusInternalServerError, "internal", "failed to encode worker request"}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, workerURL()+"/infer", bytes.NewReader(payload))
+	if err != nil {
+		return nil, &apiError{http.StatusInternalServerError, "internal", "failed to create worker request"}
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := workerClient.Do(req)
+	if err != nil {
+		return nil, &apiError{http.StatusBadGateway, "worker_unavailable", fmt.Sprintf("worker unavailable: %v", err)}
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, &apiError{http.StatusBadGateway, "worker_error",
+			fmt.Sprintf("worker returned status %d", resp.StatusCode)}
+	}
+
+	var worker WorkerResponse
+	if err := json.NewDecoder(resp.Body).Decode(&worker); err != nil {
+		return nil, &apiError{http.StatusBadGateway, "worker_error", "invalid response from worker"}
+	}
+	if len(worker.Results) != len(texts) {
+		return nil, &apiError{http.StatusBadGateway, "worker_error",
+			fmt.Sprintf("worker returned %d embeddings for %d texts", len(worker.Results), len(texts))}
+	}
+
+	return &worker, nil
+}
+
+// admit takes an admission slot, or writes a 503 and returns false.
+func admit(w http.ResponseWriter) bool {
+	if tryAcquireAdmission() {
+		return true
+	}
+	admissionRejectedTotal.Inc()
+	writeAPIError(w, apiError{http.StatusServiceUnavailable, "overloaded", "server is busy"})
+	return false
+}
+
+func embedHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(
-			w,
-			http.StatusMethodNotAllowed,
-			"method not allowed",
-		)
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 
-	var request InferenceRequest
-
+	var request EmbedRequest
 	if err := decodeJSONBody(w, r, &request); err != nil {
 		writeDecodeError(w, err)
 		return
 	}
 
-	request.Text = strings.TrimSpace(request.Text)
-
-	if request.Text == "" {
-		writeJSONError(
-			w,
-			http.StatusBadRequest,
-			"text is required",
-		)
+	model, apiErr := resolveModel(request.Model)
+	if apiErr == nil {
+		apiErr = validateTexts(request.Texts)
+	}
+	if apiErr != nil {
+		writeAPIError(w, *apiErr)
 		return
 	}
 
-	if !tryAcquireAdmission() {
-		admissionRejectedTotal.Inc()
-
-		writeJSONError(
-			w,
-			http.StatusServiceUnavailable,
-			"server is busy",
-		)
-
+	if !admit(w) {
 		return
 	}
-
 	defer releaseAdmission()
 
-	ctx := r.Context()
-
-	cacheEnabled := os.Getenv(
-		"CACHE_ENABLED",
-	) != "false"
-
-	if cacheEnabled {
-		embedding, hit := lookupCache(ctx, request.Text)
-
-		if hit {
-			cacheHitsTotal.Inc()
-
-			// No inference ran for a hit, so inference_ms is 0.
-			response := InferenceResponse{
-				RequestID:   newRequestID(),
-				Embedding:   embedding,
-				InferenceMS: 0,
-				CacheHit:    true,
-			}
-
-			writeJSON(
-				w,
-				http.StatusOK,
-				response,
-			)
-
-			return
-		}
-
-		cacheMissesTotal.Inc()
-	}
-
-	workerRequest := WorkerRequest{
-		Texts: []string{
-			request.Text,
-		},
-	}
-
-	payload, err := json.Marshal(workerRequest)
-
-	if err != nil {
-		writeJSONError(
-			w,
-			http.StatusInternalServerError,
-			"failed to encode worker request",
-		)
+	result, apiErr := embedTexts(r.Context(), model, request.Texts)
+	if apiErr != nil {
+		writeAPIError(w, *apiErr)
 		return
 	}
 
-	workerURL := os.Getenv(
-		"WORKER_URL",
-	)
+	writeJSON(w, http.StatusOK, EmbedResponse{
+		RequestID:  newRequestID(),
+		Model:      ModelRef{Name: result.Model.Name, Version: result.Model.Version},
+		Embeddings: result.Embeddings,
+		CacheHits:  result.CacheHits,
+		Timing:     result.Timing,
+	})
+}
 
-	if workerURL == "" {
-		workerURL = "http://localhost:8000"
-	}
-
-	req, err := http.NewRequestWithContext(
-		ctx,
-		http.MethodPost,
-		workerURL+"/infer",
-		bytes.NewBuffer(payload),
-	)
-
-	if err != nil {
-		writeJSONError(
-			w,
-			http.StatusInternalServerError,
-			"failed to create worker request",
-		)
+// inferenceHandler is the v1 endpoint: one text, v1 response shape.
+func inferenceHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
 
-	req.Header.Set(
-		"Content-Type",
-		"application/json",
-	)
-
-	resp, err := workerClient.Do(req)
-
-	if err != nil {
-		writeJSONError(
-			w,
-			http.StatusBadGateway,
-			fmt.Sprintf(
-				"worker unavailable: %v",
-				err,
-			),
-		)
+	var request InferenceRequest
+	if err := decodeJSONBody(w, r, &request); err != nil {
+		writeDecodeError(w, err)
 		return
 	}
 
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		writeJSONError(
-			w,
-			http.StatusBadGateway,
-			fmt.Sprintf(
-				"worker returned status %d",
-				resp.StatusCode,
-			),
-		)
+	texts := []string{request.Text}
+	if apiErr := validateTexts(texts); apiErr != nil {
+		writeAPIError(w, *apiErr)
 		return
 	}
 
-	var workerResponse WorkerResponse
+	if !admit(w) {
+		return
+	}
+	defer releaseAdmission()
 
-	if err := json.NewDecoder(
-		resp.Body,
-	).Decode(&workerResponse); err != nil {
-		writeJSONError(
-			w,
-			http.StatusBadGateway,
-			"invalid response from worker",
-		)
+	result, apiErr := embedTexts(r.Context(), defaultModel, texts)
+	if apiErr != nil {
+		writeAPIError(w, *apiErr)
 		return
 	}
 
-	if len(workerResponse.Results) != 1 {
-		writeJSONError(
-			w,
-			http.StatusBadGateway,
-			"unexpected embedding count from worker",
-		)
-		return
-	}
-
-	result := workerResponse.Results[0]
-
-	served := modelInfo{
-		Name:          workerResponse.Model,
-		Version:       workerResponse.ModelVersion,
-		Normalization: workerResponse.Normalization,
-	}
-	currentModel.Store(&served)
-
-	if cacheEnabled {
-		storeCache(ctx, served, request.Text, result.Embedding)
-	}
-
-	response := InferenceResponse{
+	// A hit ran no inference, so inference_ms is 0.
+	writeJSON(w, http.StatusOK, InferenceResponse{
 		RequestID:   newRequestID(),
-		Embedding:   result.Embedding,
-		InferenceMS: result.InferenceMS,
-		CacheHit:    false,
-	}
-
-	writeJSON(
-		w,
-		http.StatusOK,
-		response,
-	)
+		Embedding:   result.Embeddings[0],
+		InferenceMS: result.Timing.InferenceMS,
+		CacheHit:    result.CacheHits[0],
+	})
 }

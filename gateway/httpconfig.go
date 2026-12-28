@@ -37,6 +37,11 @@ func envInt(name string, fallback int) int {
 
 func initHTTP() {
 	maxBodyBytes = int64(envInt("MAX_BODY_BYTES", defaultMaxBodyBytes))
+	maxTexts = envInt("MAX_TEXTS", defaultMaxTexts)
+	maxTextBytes = envInt("MAX_TEXT_BYTES", defaultMaxTextBytes)
+	if name := os.Getenv("DEFAULT_MODEL"); name != "" {
+		defaultModel = name
+	}
 
 	idle := envInt("WORKER_MAX_IDLE_CONNS", defaultWorkerMaxIdleConns)
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -70,8 +75,8 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
 // writeDecodeError maps a decodeJSONBody error to a 400 response.
 func writeDecodeError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errBodyTooLarge) {
-		writeJSONError(w, http.StatusBadRequest, "request body too large")
+		writeAPIError(w, apiError{http.StatusBadRequest, "body_too_large", "request body too large"})
 		return
 	}
-	writeJSONError(w, http.StatusBadRequest, "invalid JSON body")
+	writeAPIError(w, apiError{http.StatusBadRequest, "invalid_json", "invalid JSON body"})
 }

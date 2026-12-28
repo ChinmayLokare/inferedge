@@ -103,15 +103,12 @@ func TestCacheIgnoresOtherModelVersionRedis(t *testing.T) {
 	// Workers now report v2: the v1 entry must not be served.
 	v2 := testModel
 	v2.Version = "v2"
-	currentModel.Store(&v2)
-	t.Cleanup(func() { currentModel.Store(nil) })
 
-	if _, hit := lookupCache(ctx, text); hit {
+	if _, hit := lookupCache(ctx, &v2, text); hit {
 		t.Error("lookup under v2 returned the v1 entry")
 	}
 
-	currentModel.Store(&testModel)
-	if got, hit := lookupCache(ctx, text); !hit || len(got) != 3 || got[2] != 3 {
+	if got, hit := lookupCache(ctx, &testModel, text); !hit || len(got) != 3 || got[2] != 3 {
 		t.Errorf("lookup under v1: hit=%v got=%v, want the seeded entry", hit, got)
 	}
 }
@@ -155,5 +152,53 @@ func TestJobCreateAndGetRedis(t *testing.T) {
 	getJobHandler(rec, missing)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unknown job: code=%d, want 404", rec.Code)
+	}
+}
+
+func TestEmbedMixedHitsAndMissesRedis(t *testing.T) {
+	requireRedis(t)
+	ctx := context.Background()
+	ew := newEchoWorker(t)
+	setupGateway(t, ew.server.URL, true)
+	currentModel.Store(nil)
+	t.Cleanup(func() { currentModel.Store(nil) })
+
+	id := newRequestID()
+	a, b, c := "pump pressure "+id, "fan failure "+id, "belt vibration "+id
+	for _, text := range []string{a, b, c} {
+		key, _ := cacheKey(testModel, text)
+		t.Cleanup(func() { redisClient.Del(ctx, key) })
+	}
+
+	if rec := postJSON(embedHandler, "/v1/embed", `{"texts":["`+a+`","`+b+`"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("first call: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// The miss is second, so a mix-up between its place in the request and
+	// its place in the worker call shows.
+	rec := postJSON(embedHandler, "/v1/embed", `{"texts":["`+strings.ToUpper(a)+`","`+c+`"]}`)
+	var resp EmbedResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("second call: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if !resp.CacheHits[0] || resp.CacheHits[1] {
+		t.Errorf("cache_hits = %v, want [true false]", resp.CacheHits)
+	}
+	// Only the miss goes to the worker; the hit keeps its place in the answer.
+	if last := ew.requests[len(ew.requests)-1]; len(last) != 1 || last[0] != c {
+		t.Errorf("worker got %q, want only %q", last, c)
+	}
+	if len(resp.Embeddings[1]) == 0 || resp.Embeddings[0][0] != float64(len(a)) || resp.Embeddings[1][0] != float64(len(c)) {
+		t.Errorf("embeddings out of order: %v", resp.Embeddings)
+	}
+
+	// All hits: no worker call, timing zero, model still reported.
+	calls := len(ew.requests)
+	rec = postJSON(embedHandler, "/v1/embed", `{"texts":["`+b+`","`+a+`"]}`)
+	resp = EmbedResponse{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if len(ew.requests) != calls || resp.Timing != (Timing{}) || resp.Model != (ModelRef{"test-model", "v1"}) {
+		t.Errorf("all-hit call: worker calls %d->%d, timing %+v, model %+v", calls, len(ew.requests), resp.Timing, resp.Model)
 	}
 }

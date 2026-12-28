@@ -149,12 +149,15 @@ async def infer(request: InferenceRequest):
             detail="Model is not ready",
         )
 
-    cleaned_texts = [text.strip() for text in request.texts if text.strip()]
+    cleaned_texts = [text.strip() for text in request.texts]
 
-    if not cleaned_texts:
+    # Reject rather than drop blanks: dropping one would shift every later
+    # result onto the wrong text in the gateway's reply.
+    blank = [index for index, text in enumerate(cleaned_texts) if not text]
+    if blank:
         raise HTTPException(
             status_code=400,
-            detail="At least one non-empty text is required",
+            detail=f"texts {blank} are blank",
         )
 
     if batching_enabled:

@@ -117,6 +117,11 @@ async def health():
         "status": "ok",
         "service": "worker",
         "model_loaded": model is not None,
+        "model": (
+            {"name": model.entry.name, "version": model.entry.version}
+            if model is not None and hasattr(model, "entry")
+            else None
+        ),
         "batching_enabled": batching_enabled,
         "batcher_running": (
             batcher is not None and batcher._task is not None and not batcher._task.done()

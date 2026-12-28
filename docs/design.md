@@ -97,7 +97,7 @@ v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design
 | Async jobs call `model.encode` directly                       | `worker/jobs.py`       | Jobs bypass the batcher and compete with live traffic for CPU                  |
 | `BLPOP` queue with no acknowledgement                         | `worker/jobs.py`       | A worker crash loses the job, which shows `running` until its key expires      |
 | No request body size limit                                    | Gateway handlers       | One large request can exhaust memory                                           |
-| Model files not in git; tokenizer downloaded at startup       | `worker/model.py`      | A fresh clone can't start without running the export and reaching Hugging Face |
+| Model files not in git; tokenizer downloaded at startup       | `worker/model.py`      | A fresh clone can't start without running the export and reaching Hugging Face. **Fixed in M1 step 2**: tokenizer baked into the image, `models/registry.yaml` with pinned revision and checksums, worker starts with `--network none` |
 | Cache key has no model or version                             | `gateway/cache.go`     | Unsafe once more than one model or version is served                           |
 | Embeddings cached as JSON float64                             | `gateway/cache.go`     | About 5x larger than float32 bytes                                             |
 | `@app.on_event` startup hooks                                 | `worker/main.py`       | Deprecated in FastAPI; use a lifespan handler                                  |

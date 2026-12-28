@@ -1,25 +1,38 @@
+import os
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
 from transformers import AutoTokenizer
 
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+from registry import ModelEntry, load_entry, verify_artifacts
 
+# Repo root in development; /app in the image (same layout under it).
 BASE_DIR = Path(__file__).resolve().parent.parent
-ONNX_PATH = BASE_DIR / "model" / "minilm.onnx"
+REGISTRY_PATH = Path(os.getenv("MODEL_REGISTRY", str(BASE_DIR / "models" / "registry.yaml")))
+MODEL_NAME = os.getenv("MODEL_NAME", "minilm-l6-v2")
 
 
 class EmbeddingModel:
     def __init__(self):
-        print("EmbeddingModel init started", flush=True)
-        print(f"Loading tokenizer: {MODEL_NAME}", flush=True)
+        print(f"Loading model {MODEL_NAME} from registry {REGISTRY_PATH}", flush=True)
 
-        self.tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+        self.entry: ModelEntry = load_entry(REGISTRY_PATH, MODEL_NAME, BASE_DIR)
+        verify_artifacts(self.entry)
 
-        print(f"Loading ONNX model: {ONNX_PATH}", flush=True)
+        print(
+            f"Checksums match; loading {self.entry.name} version {self.entry.version}",
+            flush=True,
+        )
 
-        self.session = ort.InferenceSession(str(ONNX_PATH), providers=["CPUExecutionProvider"])
+        # Local directory only: no network access at startup.
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            str(self.entry.tokenizer_dir), local_files_only=True
+        )
+
+        self.session = ort.InferenceSession(
+            str(self.entry.onnx_path), providers=["CPUExecutionProvider"]
+        )
 
         print("ONNX model loaded successfully", flush=True)
 

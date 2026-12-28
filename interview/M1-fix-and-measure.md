@@ -18,3 +18,9 @@
 ### Problem 3: The cache workload got slightly slower (open)
 - **Symptom:** after step 1, the cache workload's p95 rose from 71 [49 to 75] ms to 82 [77 to 122] ms; the ranges don't overlap.
 - **Cause:** unknown. Watching it in the next steps' runs before guessing.
+
+### Problem 4: YAML turned a checksum into a number 🔢
+- **Symptom:** a registry test with an all-zero checksum crashed with `TypeError: 'int' object is not subscriptable` instead of reporting a mismatch.
+- **Cause:** YAML reads an unquoted all-digit value (`000…0`) as the integer `0`. A real SHA-256 that happened to be all digits, or looked like `1e5…`, would silently become a number.
+- **Fix:** checksums must be quoted 64-character hex strings. [worker/registry.py](../worker/registry.py) rejects anything else, [model/registry_tool.py](../model/registry_tool.py) writes them quoted, and a test covers `"0"*64`, `"123"`, non-hex and `PLACEHOLDER`.
+- **Result:** the test found the bug before it ever reached the worker.

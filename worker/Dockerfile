@@ -7,8 +7,13 @@ COPY worker/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY worker/ ./worker/
+COPY models/registry.yaml ./models/registry.yaml
 COPY model/minilm.onnx ./model/minilm.onnx
 COPY model/minilm.onnx.data ./model/minilm.onnx.data
+COPY model/tokenizer/ ./model/tokenizer/
+
+# Everything the worker needs is in the image; never reach Hugging Face.
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 
 WORKDIR /app/worker
 

@@ -10,6 +10,7 @@ __pycache__/
 # Models
 *.onnx
 *.onnx.data
+model/tokenizer/
 
 # Go build output
 gateway/gateway

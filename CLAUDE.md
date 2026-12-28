@@ -92,7 +92,8 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 ```bash
 make help                      # list all targets
 make dev                       # create .venv (Python 3.12) with worker, test, bench and model-tool deps
-make model                     # export MiniLM to model/minilm.onnx, then run the parity gate (exit 1 on mismatch)
+make model                     # export MiniLM (pinned revision) + tokenizer, parity gate, registry checksum check (exit 1 on mismatch)
+.venv/Scripts/python model/registry_tool.py update   # after an intended new export: bump version in models/registry.yaml first
 make up                        # Docker Compose stack: gateway, worker, Redis, Prometheus (needs make model)
 make down                      # stop the Compose stack
 make deploy                    # build images and deploy to local Docker Desktop Kubernetes only

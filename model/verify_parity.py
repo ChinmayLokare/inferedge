@@ -4,13 +4,19 @@ from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
+import yaml
 from sentence_transformers import SentenceTransformer
 from transformers import AutoTokenizer
 
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-
 BASE_DIR = Path(__file__).resolve().parent
-ONNX_PATH = BASE_DIR / "minilm.onnx"
+REPO_DIR = BASE_DIR.parent
+_REGISTRY = yaml.safe_load((REPO_DIR / "models" / "registry.yaml").read_text(encoding="utf-8"))
+_ENTRY = next(m for m in _REGISTRY["models"] if m["name"] == "minilm-l6-v2")
+MODEL_NAME = _ENTRY["source"]["repo"]
+REVISION = _ENTRY["source"]["revision"]
+ONNX_PATH = REPO_DIR / _ENTRY["artifacts"]["onnx"]["path"]
+# The same local tokenizer the worker uses, so parity covers what is served.
+TOKENIZER_DIR = REPO_DIR / _ENTRY["artifacts"]["tokenizer_dir"]
 THRESHOLDS_PATH = BASE_DIR / "parity.toml"
 
 
@@ -44,7 +50,7 @@ def main() -> int:
 
     print("Running PyTorch baseline...")
 
-    pytorch_model = SentenceTransformer(MODEL_NAME)
+    pytorch_model = SentenceTransformer(MODEL_NAME, revision=REVISION)
 
     pytorch_embeddings = pytorch_model.encode(
         texts, convert_to_numpy=True, normalize_embeddings=True
@@ -52,7 +58,7 @@ def main() -> int:
 
     print("Running ONNX model...")
 
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
+    tokenizer = AutoTokenizer.from_pretrained(str(TOKENIZER_DIR), local_files_only=True)
 
     session = ort.InferenceSession(str(ONNX_PATH), providers=["CPUExecutionProvider"])
 

@@ -1,19 +1,32 @@
 from pathlib import Path
 
 import torch
+import yaml
 from transformers import AutoModel, AutoTokenizer
 
-MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-
 BASE_DIR = Path(__file__).resolve().parent
-OUTPUT_PATH = BASE_DIR / "minilm.onnx"
+REPO_DIR = BASE_DIR.parent
+REGISTRY_PATH = REPO_DIR / "models" / "registry.yaml"
+ENTRY_NAME = "minilm-l6-v2"
+
+
+def registry_entry() -> dict:
+    data = yaml.safe_load(REGISTRY_PATH.read_text(encoding="utf-8"))
+    return next(m for m in data["models"] if m["name"] == ENTRY_NAME)
+
+
+ENTRY = registry_entry()
+MODEL_NAME = ENTRY["source"]["repo"]
+REVISION = ENTRY["source"]["revision"]  # pinned so every export uses the same weights
+OUTPUT_PATH = REPO_DIR / ENTRY["artifacts"]["onnx"]["path"]
+TOKENIZER_DIR = REPO_DIR / ENTRY["artifacts"]["tokenizer_dir"]
 
 
 def main():
-    print(f"Loading model: {MODEL_NAME}")
+    print(f"Loading model: {MODEL_NAME} at revision {REVISION}")
 
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-    model = AutoModel.from_pretrained(MODEL_NAME)
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME, revision=REVISION)
+    model = AutoModel.from_pretrained(MODEL_NAME, revision=REVISION)
 
     model.eval()
 
@@ -38,6 +51,10 @@ def main():
     )
 
     print("ONNX export complete.")
+
+    # The worker loads the tokenizer from this folder, so it starts offline.
+    tokenizer.save_pretrained(str(TOKENIZER_DIR))
+    print(f"Tokenizer saved to: {TOKENIZER_DIR}")
 
 
 if __name__ == "__main__":

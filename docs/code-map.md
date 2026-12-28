@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-27 (M1 step 1, branch `m1-hygiene`).
+Last checked against the code: 2026-12-27 (M1 step 2, branch `m1-offline-model`).
 
 ## 1. Services and their dependencies
 
@@ -15,8 +15,8 @@ flowchart LR
     wk -->|"BLPOP jobs:queue, job:*"| redis
     prom["Prometheus 3.17"] -->|scrape /metrics| gw
     prom -->|scrape /metrics| wk
-    wk --> onnx["minilm.onnx<br/>(from make model)"]
-    wk -.->|tokenizer download at startup| hf["Hugging Face Hub"]
+    wk --> onnx["minilm.onnx + tokenizer<br/>(baked into the image by make model)"]
+    wk --> reg["models/registry.yaml<br/>name, version, sha256"]
 
     subgraph planned["planned (M2 to M4)"]
         grpc["gRPC gateway to worker"]
@@ -62,6 +62,7 @@ classDiagram
         metrics()
     }
     class EmbeddingModel {
+        entry: ModelEntry
         tokenizer
         session: ort.InferenceSession
         encode(texts) ndarray
@@ -95,7 +96,8 @@ classDiagram
 | File | What it holds |
 |---|---|
 | [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
-| [model.py](../worker/model.py) | `EmbeddingModel`, `MODEL_NAME`, `ONNX_PATH` |
+| [model.py](../worker/model.py) | `EmbeddingModel` (loads the registry entry `MODEL_NAME`, verifies checksums, loads tokenizer from a local folder), `REGISTRY_PATH`, `MODEL_NAME` |
+| [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
 | [batcher.py](../worker/batcher.py) | `DynamicBatcher`, `BatchItem` |
 | [jobs.py](../worker/jobs.py) | `JobProcessor` |
 | [metrics.py](../worker/metrics.py) | Prometheus metric objects (section 4) |
@@ -105,7 +107,8 @@ classDiagram
 
 | File | Entry points |
 |---|---|
-| [model/export_onnx.py](../model/export_onnx.py) | `main()`: writes `model/minilm.onnx` and `minilm.onnx.data` |
+| [model/export_onnx.py](../model/export_onnx.py) | `main()`: exports the registry's pinned revision to `model/minilm.onnx`, `minilm.onnx.data` and `model/tokenizer/` |
+| [model/registry_tool.py](../model/registry_tool.py) | `check` / `update` the sha256 values in [models/registry.yaml](../models/registry.yaml); exit 1 on mismatch |
 | [model/verify_parity.py](../model/verify_parity.py) | `main() -> int`: PyTorch vs ONNX, thresholds from [model/parity.toml](../model/parity.toml), exit 1 on failure |
 | [model/test_onnx.py](../model/test_onnx.py), [model/baseline_pytorch.py](../model/baseline_pytorch.py) | Manual timing scripts |
 | [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` |

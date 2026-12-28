@@ -122,15 +122,17 @@ async def test_no_deadline_never_expires(fake_model):
     assert result["embedding"][0] == 4.0
 
 
-async def test_request_that_cannot_finish_in_time_is_skipped(fake_model):
-    batcher = DynamicBatcher(fake_model, max_batch_size=16, max_wait_ms=10)  # type: ignore[arg-type]
+async def test_request_that_cannot_finish_in_time_is_skipped_when_others_wait(fake_model):
+    # One item per batch, so later items are still queued while "tight" is checked.
+    batcher = DynamicBatcher(fake_model, max_batch_size=1, max_wait_ms=10)  # type: ignore[arg-type]
     batcher.expected_inference_seconds = 0.5  # pretend batches take 500 ms
     await batcher.start()
     try:
-        tight, roomy = await asyncio.wait_for(
+        tight, roomy, last = await asyncio.wait_for(
             asyncio.gather(
                 batcher.infer("tight", deadline=time.monotonic() + 0.2),
                 batcher.infer("roomy", deadline=time.monotonic() + 5),
+                batcher.infer("last", deadline=time.monotonic() + 5),
                 return_exceptions=True,
             ),
             2,
@@ -139,8 +141,24 @@ async def test_request_that_cannot_finish_in_time_is_skipped(fake_model):
         await batcher.stop()
 
     assert isinstance(tight, DeadlineExceeded)
-    assert isinstance(roomy, dict)
-    assert fake_model.batches == [["roomy"]]
+    assert isinstance(roomy, dict) and isinstance(last, dict)
+    assert fake_model.batches == [["roomy"], ["last"]]
+
+
+async def test_too_high_estimate_cannot_lock_the_worker_out(fake_model):
+    # M1 Problem 14: after a slow cold start the estimate was 1.8 s, so every
+    # 500 ms request was dropped and no batch ever ran to correct it.
+    batcher = DynamicBatcher(fake_model, max_batch_size=16, max_wait_ms=10)  # type: ignore[arg-type]
+    batcher.expected_inference_seconds = 10.0
+    await batcher.start()
+    try:
+        result = await asyncio.wait_for(batcher.infer("pump", deadline=time.monotonic() + 0.5), 2)
+    finally:
+        await batcher.stop()
+
+    assert result["embedding"][0] == 4.0
+    assert batcher.expected_inference_seconds is not None
+    assert batcher.expected_inference_seconds < 10.0  # it learned from the batch
 
 
 async def test_estimate_learns_from_batches(fake_model):

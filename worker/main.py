@@ -53,6 +53,10 @@ async def startup_event():
 
     model = EmbeddingModel()
 
+    # The first inference after a start is slow (graph setup, allocations).
+    # Pay for it here, not in the first request or the batch-time estimate.
+    await asyncio.to_thread(model.encode, ["warm up"])
+
     batching_enabled = os.getenv("BATCHING_ENABLED", "true").lower() == "true"
 
     max_batch_size = int(os.getenv("MAX_BATCH_SIZE", "16"))

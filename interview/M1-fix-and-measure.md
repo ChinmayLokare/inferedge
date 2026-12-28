@@ -80,3 +80,10 @@
 - **Cause:** the host had as little as 21 MB free with up to 55,000 pages/s of paging (recorded in each run's `machine.txt`). The first sweep's rule also let a lucky 45 RPS count after 35 and 40 had failed, and it had no warm-up.
 - **Fix so far:** the sweep warms up first and counts a rate only if every lower rate also passed, with the 200 ms latency target as its p95 bar. Admission uses the median, 19.9 RPS, giving a limit of 4 texts. The step-6 A/B benchmark is held until the machine has enough free memory.
 - **Lesson:** a capacity number is only as good as the machine it was measured on; record the machine's state and treat the result as one config value to re-measure, not a constant.
+
+### Problem 14: The worker locked itself out 🔒
+- **Symptom:** right after deploying step 6, every request with the default 500 ms deadline got `503 deadline_exceeded` within 30 to 85 ms, even one at a time with nothing in flight. A 5 s deadline worked.
+- **Cause:** the worker's running estimate of batch time started from the first two batches after a restart, which took 3.66 s together on a host short of memory (cold start). With an estimate of about 1.8 s, every 500 ms request was dropped as `too_late`. Dropped requests never run a batch, so the estimate never came down: a feedback loop with no way out. The unit tests only checked that a high estimate drops work, never that the worker recovers.
+- **Fix:** skip "too late" work only when other requests are waiting, because skipping exists to make room for them. With an empty queue the batch runs, costs nothing else, and corrects the estimate. The worker also warms the model up at startup, so cold-start time never enters the estimate.
+- **Result:** a regression test sets the estimate to 10 s and checks that a 500 ms request still succeeds and the estimate falls; it fails on the old rule.
+- **Lesson:** any estimate that decides whether work runs must still be fed when it's wrong, or one bad sample can switch the system off.

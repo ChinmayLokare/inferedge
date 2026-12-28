@@ -132,8 +132,12 @@ class DynamicBatcher:
 
             # Items can expire during the batching wait, or have too little
             # time left for a batch to finish: don't compute answers nobody
-            # will wait for (M1 Problem 12).
-            expected = self.expected_inference_seconds
+            # will wait for (M1 Problem 12). Skipping only helps when other
+            # requests are waiting for the worker. With an empty queue the
+            # batch runs anyway: that costs nothing else, and it refreshes
+            # the estimate, which could otherwise stay too high and drop
+            # every request forever (M1 Problem 14).
+            expected = None if self.queue.empty() else self.expected_inference_seconds
             batch = [item for item in batch if not drop_expired(item, "queue", expected)]
             if batch:
                 await self._process_batch(batch)

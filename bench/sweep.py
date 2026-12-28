@@ -5,9 +5,14 @@ cache hits) at rising rates, waiting for the worker to drain before each.
 Requests carry a long deadline (SWEEP_DEADLINE_MS) so the deadline doesn't
 decide the answer; the client gives up after REQUEST_TIMEOUT_SECONDS.
 
-Sustainable throughput is the highest offered rate where at least
-SUSTAIN_FRACTION of it succeeds and the p95 of successes stays under
-SUSTAIN_P95_MS. M1 step 6 sizes admission from it with Little's law.
+Sustainable throughput is the succeeded/s at the highest offered rate
+where that rate and every lower one pass: at least SUSTAIN_FRACTION of
+requests succeed and the p95 of successes is at most SUSTAIN_P95_MS. The
+p95 bar is the admission latency target (200 ms), so the result is the
+throughput at which requests still meet it. Requiring every lower rate to
+pass keeps a lucky high rate after a failed one from counting (the first
+sweep passed 45 RPS after failing 35 and 40). M1 step 6 sizes admission
+from it with Little's law.
 
 Writes bench/reports/<date>-<commit>-sweep-r<n>/ with sweep.csv,
 summary.txt and machine.txt. Needs the same setup as benchmark.py
@@ -30,7 +35,7 @@ DEFAULT_RATES = [10, 15, 20, 25, 30, 35, 40, 45, 50, 60]
 STEP_SECONDS = 20
 SWEEP_DEADLINE_MS = 30000
 SUSTAIN_FRACTION = 0.95
-SUSTAIN_P95_MS = 1000.0
+SUSTAIN_P95_MS = 200.0  # = ADMISSION_LATENCY_TARGET_MS
 
 
 @dataclass
@@ -89,13 +94,18 @@ async def run_step(session: aiohttp.ClientSession, rate: int) -> StepResult:
     )
 
 
+def passes(r: StepResult) -> bool:
+    return r.achieved_rps >= SUSTAIN_FRACTION * r.offered_rps and r.p95_ms <= SUSTAIN_P95_MS
+
+
 def sustainable(results: list[StepResult]) -> StepResult | None:
-    passing = [
-        r
-        for r in results
-        if r.achieved_rps >= SUSTAIN_FRACTION * r.offered_rps and r.p95_ms <= SUSTAIN_P95_MS
-    ]
-    return max(passing, key=lambda r: r.offered_rps) if passing else None
+    """The last passing rate before the first failing one (rates ascending)."""
+    best = None
+    for r in sorted(results, key=lambda r: r.offered_rps):
+        if not passes(r):
+            break
+        best = r
+    return best
 
 
 async def main(rates: list[int]) -> None:
@@ -107,6 +117,8 @@ async def main(rates: list[int]) -> None:
     results: list[StepResult] = []
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
         await b.preflight(session)
+        # Without a warm-up the first rate pays for cold start (sweep r1: 10 RPS p95 346 ms).
+        await b.warm_up(session, 20)
         for rate in rates:
             await b.wait_until_drained(session)
             result = await run_step(session, rate)
@@ -127,8 +139,8 @@ async def main(rates: list[int]) -> None:
     lines = [
         "InferEdge rate sweep",
         f"endpoint: {EMBED_URL}, deadline_ms {SWEEP_DEADLINE_MS}, {STEP_SECONDS} s per rate",
-        f"sustainable = highest rate with >= {SUSTAIN_FRACTION:.0%} succeeding "
-        f"and p95 <= {SUSTAIN_P95_MS:.0f} ms",
+        f"sustainable = highest rate that, with every lower rate, has >= "
+        f"{SUSTAIN_FRACTION:.0%} succeeding and p95 <= {SUSTAIN_P95_MS:.0f} ms",
         "",
         "| offered RPS | succeeded/s | error rate | p50 ms | p95 ms | failures |",
         "|---|---|---|---|---|---|",

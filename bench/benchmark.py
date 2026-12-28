@@ -45,6 +45,14 @@ PROMETHEUS_SETTLE_SECONDS = 6
 
 REQUEST_TIMEOUT_SECONDS = 15
 
+# Before each run, wait until the worker has finished any backlog
+# left by the previous run (abandoned requests keep running after
+# clients give up). Drained = this many probes in a row answer
+# faster than DRAIN_PROBE_MAX_MS.
+DRAIN_PROBE_MAX_MS = 200
+DRAIN_CONSECUTIVE_OK = 3
+DRAIN_TIMEOUT_SECONDS = 180
+
 BENCH_DIR = Path(__file__).resolve().parent
 REPO_DIR = BENCH_DIR.parent
 REPORTS_DIR = BENCH_DIR / "reports"
@@ -444,6 +452,40 @@ def unique_text(
         f"InferEdge benchmark "
         f"{mode} rate-{rate} "
         f"request-{index}-{time.time_ns()}"
+    )
+
+
+async def wait_until_drained(
+    session: aiohttp.ClientSession,
+) -> None:
+    """Block until the worker answers fresh requests quickly again."""
+    start = time.perf_counter()
+    ok_in_a_row = 0
+    probe = 0
+
+    while ok_in_a_row < DRAIN_CONSECUTIVE_OK:
+        if time.perf_counter() - start > DRAIN_TIMEOUT_SECONDS:
+            print(
+                f"WARNING: worker not drained after "
+                f"{DRAIN_TIMEOUT_SECONDS} s; continuing anyway"
+            )
+            return
+
+        probe += 1
+        result = await send_request(
+            session,
+            f"InferEdge drain probe {probe}-{time.time_ns()}",
+        )
+
+        if result.status == 200 and result.latency_ms < DRAIN_PROBE_MAX_MS:
+            ok_in_a_row += 1
+        else:
+            ok_in_a_row = 0
+            await asyncio.sleep(1)
+
+    print(
+        f"Worker drained after "
+        f"{time.perf_counter() - start:.1f} s ({probe} probes)"
     )
 
 
@@ -972,6 +1014,8 @@ async def benchmark_configuration(
         f"{target_rps} RPS"
     )
 
+    await wait_until_drained(session)
+
     flush_redis()
 
     await warm_up(
@@ -1081,7 +1125,7 @@ def optional_output(command: list[str]) -> str:
 
 
 def prepare_run_dir() -> None:
-    """Point the output files at bench/reports/<date>-<commit>[-dirty]/."""
+    """Point the output files at bench/reports/<date>-<commit>[-dirty]-r<n>/."""
     global RUN_DIR, RESULTS_CSV, SUMMARY_FILE, MACHINE_FILE
 
     commit = git_output("rev-parse", "--short", "HEAD")
@@ -1091,7 +1135,11 @@ def prepare_run_dir() -> None:
     if dirty and dirty != "unknown":
         name += "-dirty"
 
-    RUN_DIR = REPORTS_DIR / name
+    repeat = 1
+    while (REPORTS_DIR / f"{name}-r{repeat}").exists():
+        repeat += 1
+
+    RUN_DIR = REPORTS_DIR / f"{name}-r{repeat}"
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_CSV = RUN_DIR / "results.csv"
     SUMMARY_FILE = RUN_DIR / "summary.txt"
@@ -1256,6 +1304,8 @@ async def main():
             " Running Redis cache workload\n"
             "============================================================"
         )
+
+        await wait_until_drained(session)
 
         flush_redis()
 

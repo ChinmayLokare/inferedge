@@ -1,0 +1,15 @@
+date: 2026-12-27T19:07:17-05:00
+commit: bbef0d5c37d313218793050adb221c1fadb3211c
+branch: m0-baseline
+uncommitted changes to tracked files: no
+os: Windows-11-10.0.26300-SP0
+cpu: Intel(R) Core(TM) i5-9300HF CPU @ 2.40GHz
+logical cpus (host): 8
+ram (host): 7.9 GiB
+docker desktop vm: 8 CPUs, 4068499456 bytes memory, server 28.0.4
+kubernetes: v1.32.2 (context docker-desktop)
+python: 3.12.16, aiohttp 3.14.5
+target: http://inferedge.local/v1/inference
+rates: [10, 50, 100], duration per run: 20 s, client timeout: 15 s
+configmap at start: {"ADMISSION_QUEUE_SIZE":"500","BATCHING_ENABLED":"true","CACHE_ENABLED":"true","MAX_BATCH_SIZE":"16","MAX_WAIT_MS":"10","REDIS_URL":"redis://redis:6379","WORKER_URL":"http://worker:8000"}
+worker resources: {"limits":{"cpu":"1500m","memory":"2Gi"},"requests":{"cpu":"250m","memory":"512Mi"}}

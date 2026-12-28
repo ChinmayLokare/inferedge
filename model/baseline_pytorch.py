@@ -1,28 +1,21 @@
 import time
+
 from sentence_transformers import SentenceTransformer
 
-
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
 
 def benchmark_single_request(model, text, runs=20):
     # Warmup
     for _ in range(5):
-        model.encode(
-            [text],
-            convert_to_numpy=True,
-            normalize_embeddings=True
-        )
+        model.encode([text], convert_to_numpy=True, normalize_embeddings=True)
 
     times = []
 
     for _ in range(runs):
         start = time.perf_counter()
 
-        model.encode(
-            [text],
-            convert_to_numpy=True,
-            normalize_embeddings=True
-        )
+        model.encode([text], convert_to_numpy=True, normalize_embeddings=True)
 
         elapsed_ms = (time.perf_counter() - start) * 1000
         times.append(elapsed_ms)
@@ -50,7 +43,7 @@ def main():
     texts = [
         "Motor bearing overheating",
         "Pump pressure dropped below threshold",
-        "Conveyor belt vibration increased"
+        "Conveyor belt vibration increased",
     ]
 
     print("\nInput texts:")
@@ -60,11 +53,7 @@ def main():
 
     inference_start = time.perf_counter()
 
-    embeddings = model.encode(
-        texts,
-        convert_to_numpy=True,
-        normalize_embeddings=True
-    )
+    embeddings = model.encode(texts, convert_to_numpy=True, normalize_embeddings=True)
 
     inference_ms = (time.perf_counter() - inference_start) * 1000
 
@@ -76,10 +65,7 @@ def main():
     print("\nFirst embedding:")
     print(embeddings[0][:10])
 
-    benchmark_single_request(
-        model,
-        "Motor bearing overheating"
-    )
+    benchmark_single_request(model, "Motor bearing overheating")
 
 
 if __name__ == "__main__":

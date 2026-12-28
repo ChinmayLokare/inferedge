@@ -5,7 +5,6 @@ import numpy as np
 import onnxruntime as ort
 from transformers import AutoTokenizer
 
-
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -19,27 +18,15 @@ def mean_pooling(last_hidden_state, attention_mask):
 
     summed = np.sum(masked_embeddings, axis=1)
 
-    counts = np.clip(
-        np.sum(mask, axis=1),
-        a_min=1e-9,
-        a_max=None
-    )
+    counts = np.clip(np.sum(mask, axis=1), a_min=1e-9, a_max=None)
 
     return summed / counts
 
 
 def normalize(embeddings):
-    norms = np.linalg.norm(
-        embeddings,
-        axis=1,
-        keepdims=True
-    )
+    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
 
-    return embeddings / np.clip(
-        norms,
-        a_min=1e-12,
-        a_max=None
-    )
+    return embeddings / np.clip(norms, a_min=1e-12, a_max=None)
 
 
 def main():
@@ -49,23 +36,15 @@ def main():
 
     print("Loading ONNX Runtime session...")
 
-    session = ort.InferenceSession(
-        str(ONNX_PATH),
-        providers=["CPUExecutionProvider"]
-    )
+    session = ort.InferenceSession(str(ONNX_PATH), providers=["CPUExecutionProvider"])
 
     texts = [
         "Motor bearing overheating",
         "Pump pressure dropped below threshold",
-        "Conveyor belt vibration increased"
+        "Conveyor belt vibration increased",
     ]
 
-    encoded = tokenizer(
-        texts,
-        return_tensors="np",
-        padding=True,
-        truncation=True
-    )
+    encoded = tokenizer(texts, return_tensors="np", padding=True, truncation=True)
 
     # Warmup
     for _ in range(5):
@@ -73,8 +52,8 @@ def main():
             None,
             {
                 "input_ids": encoded["input_ids"].astype(np.int64),
-                "attention_mask": encoded["attention_mask"].astype(np.int64)
-            }
+                "attention_mask": encoded["attention_mask"].astype(np.int64),
+            },
         )
 
     start = time.perf_counter()
@@ -83,18 +62,15 @@ def main():
         None,
         {
             "input_ids": encoded["input_ids"].astype(np.int64),
-            "attention_mask": encoded["attention_mask"].astype(np.int64)
-        }
+            "attention_mask": encoded["attention_mask"].astype(np.int64),
+        },
     )
 
     inference_ms = (time.perf_counter() - start) * 1000
 
     last_hidden_state = outputs[0]
 
-    embeddings = mean_pooling(
-        last_hidden_state,
-        encoded["attention_mask"]
-    )
+    embeddings = mean_pooling(last_hidden_state, encoded["attention_mask"])
 
     embeddings = normalize(embeddings)
 

@@ -1,6 +1,5 @@
 from prometheus_client import Counter, Gauge, Histogram
 
-
 INFERENCE_REQUESTS_TOTAL = Counter(
     "inference_requests_total",
     "Total number of inference requests processed by the worker",

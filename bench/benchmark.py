@@ -16,7 +16,6 @@ from urllib.parse import quote
 
 import aiohttp
 
-
 # ============================================================
 # Configuration
 # ============================================================
@@ -69,6 +68,7 @@ MACHINE_FILE = RUN_DIR / "machine.txt"
 # Models
 # ============================================================
 
+
 @dataclass
 class RequestResult:
     latency_ms: float
@@ -107,6 +107,7 @@ class BenchmarkResult:
 # Utility functions
 # ============================================================
 
+
 def run_command(
     command: list[str],
     capture_output: bool = True,
@@ -128,8 +129,7 @@ def run_command(
             print(result.stderr)
 
         raise RuntimeError(
-            f"Command failed with exit code "
-            f"{result.returncode}: {' '.join(command)}"
+            f"Command failed with exit code {result.returncode}: {' '.join(command)}"
         )
 
     output = result.stdout.strip() if result.stdout else ""
@@ -149,11 +149,7 @@ def percentile(
 
     sorted_values = sorted(values)
 
-    index = (
-        (len(sorted_values) - 1)
-        * percentile_value
-        / 100.0
-    )
+    index = (len(sorted_values) - 1) * percentile_value / 100.0
 
     lower = math.floor(index)
     upper = math.ceil(index)
@@ -163,72 +159,32 @@ def percentile(
 
     weight = index - lower
 
-    return (
-        sorted_values[lower] * (1 - weight)
-        + sorted_values[upper] * weight
-    )
+    return sorted_values[lower] * (1 - weight) + sorted_values[upper] * weight
 
 
 def print_result(result: BenchmarkResult):
     print("\n" + "=" * 70)
-    print(
-        f"{result.mode} | Target: "
-        f"{result.target_rps} RPS"
-    )
+    print(f"{result.mode} | Target: {result.target_rps} RPS")
     print("=" * 70)
 
-    print(
-        f"Requests       : "
-        f"{result.total_requests}"
-    )
-    print(
-        f"Successful     : "
-        f"{result.successful_requests}"
-    )
+    print(f"Requests       : {result.total_requests}")
+    print(f"Successful     : {result.successful_requests}")
     print(
         f"Failed         : "
         f"{result.failed_requests}"
         f" ({result.error_rate:.2%})"
-        + (
-            f" [{result.failures_by_kind}]"
-            if result.failures_by_kind
-            else ""
-        )
+        + (f" [{result.failures_by_kind}]" if result.failures_by_kind else "")
     )
-    print(
-        f"p95 incl. fails: "
-        f"{result.p95_all_ms:.2f} ms"
-    )
-    print(
-        f"Achieved RPS   : "
-        f"{result.achieved_rps:.2f}"
-    )
-    print(
-        f"Average latency: "
-        f"{result.average_ms:.2f} ms"
-    )
-    print(
-        f"p50 latency    : "
-        f"{result.p50_ms:.2f} ms"
-    )
-    print(
-        f"p95 latency    : "
-        f"{result.p95_ms:.2f} ms"
-    )
-    print(
-        f"p99 latency    : "
-        f"{result.p99_ms:.2f} ms"
-    )
-    print(
-        f"Cache hit rate : "
-        f"{result.cache_hit_rate:.2%}"
-    )
+    print(f"p95 incl. fails: {result.p95_all_ms:.2f} ms")
+    print(f"Achieved RPS   : {result.achieved_rps:.2f}")
+    print(f"Average latency: {result.average_ms:.2f} ms")
+    print(f"p50 latency    : {result.p50_ms:.2f} ms")
+    print(f"p95 latency    : {result.p95_ms:.2f} ms")
+    print(f"p99 latency    : {result.p99_ms:.2f} ms")
+    print(f"Cache hit rate : {result.cache_hit_rate:.2%}")
 
     if result.average_batch_size is not None:
-        print(
-            f"Avg batch size : "
-            f"{result.average_batch_size:.2f}"
-        )
+        print(f"Avg batch size : {result.average_batch_size:.2f}")
 
 
 # ============================================================
@@ -243,11 +199,7 @@ def set_batching(enabled: bool):
     CONFIG_CHANGED = True
     value = "true" if enabled else "false"
 
-    print(
-        f"\n{'=' * 70}\n"
-        f"Setting BATCHING_ENABLED={value}\n"
-        f"{'=' * 70}"
-    )
+    print(f"\n{'=' * 70}\nSetting BATCHING_ENABLED={value}\n{'=' * 70}")
 
     patch = json.dumps(
         {
@@ -321,16 +273,14 @@ def flush_redis():
 # Prometheus
 # ============================================================
 
+
 async def prometheus_query(
     session: aiohttp.ClientSession,
     query: str,
 ) -> list[dict[str, Any]]:
     encoded_query = quote(query)
 
-    url = (
-        f"{PROMETHEUS_URL}/api/v1/query"
-        f"?query={encoded_query}"
-    )
+    url = f"{PROMETHEUS_URL}/api/v1/query?query={encoded_query}"
 
     try:
         async with session.get(url) as response:
@@ -345,9 +295,7 @@ async def prometheus_query(
             return body["data"]["result"]
 
     except Exception as exc:
-        print(
-            f"Prometheus query failed: {exc}"
-        )
+        print(f"Prometheus query failed: {exc}")
         return []
 
 
@@ -394,6 +342,7 @@ async def get_batch_metric_snapshot(
 # HTTP load generation
 # ============================================================
 
+
 async def send_request(
     session: aiohttp.ClientSession,
     text: str,
@@ -405,9 +354,7 @@ async def send_request(
             TARGET_URL,
             json={"text": text},
         ) as response:
-            latency_ms = (
-                time.perf_counter() - start
-            ) * 1000
+            latency_ms = (time.perf_counter() - start) * 1000
 
             if response.status != 200:
                 body = await response.text()
@@ -424,16 +371,12 @@ async def send_request(
             return RequestResult(
                 latency_ms=latency_ms,
                 status=response.status,
-                cache_hit=bool(
-                    body.get("cache_hit", False)
-                ),
+                cache_hit=bool(body.get("cache_hit", False)),
                 error=None,
             )
 
     except Exception as exc:
-        latency_ms = (
-            time.perf_counter() - start
-        ) * 1000
+        latency_ms = (time.perf_counter() - start) * 1000
 
         return RequestResult(
             latency_ms=latency_ms,
@@ -448,11 +391,7 @@ def unique_text(
     rate: int,
     index: int,
 ) -> str:
-    return (
-        f"InferEdge benchmark "
-        f"{mode} rate-{rate} "
-        f"request-{index}-{time.time_ns()}"
-    )
+    return f"InferEdge benchmark {mode} rate-{rate} request-{index}-{time.time_ns()}"
 
 
 async def wait_until_drained(
@@ -465,10 +404,7 @@ async def wait_until_drained(
 
     while ok_in_a_row < DRAIN_CONSECUTIVE_OK:
         if time.perf_counter() - start > DRAIN_TIMEOUT_SECONDS:
-            print(
-                f"WARNING: worker not drained after "
-                f"{DRAIN_TIMEOUT_SECONDS} s; continuing anyway"
-            )
+            print(f"WARNING: worker not drained after {DRAIN_TIMEOUT_SECONDS} s; continuing anyway")
             return
 
         probe += 1
@@ -483,10 +419,7 @@ async def wait_until_drained(
             ok_in_a_row = 0
             await asyncio.sleep(1)
 
-    print(
-        f"Worker drained after "
-        f"{time.perf_counter() - start:.1f} s ({probe} probes)"
-    )
+    print(f"Worker drained after {time.perf_counter() - start:.1f} s ({probe} probes)")
 
 
 async def warm_up(
@@ -499,10 +432,7 @@ async def warm_up(
         asyncio.create_task(
             send_request(
                 session,
-                (
-                    f"InferEdge warmup "
-                    f"{index}-{time.time_ns()}"
-                ),
+                (f"InferEdge warmup {index}-{time.time_ns()}"),
             )
         )
         for index in range(count)
@@ -528,20 +458,14 @@ async def run_open_loop_test(
 
     interval = 1.0 / target_rps
 
-    total_requests = int(
-        target_rps
-        * TEST_DURATION_SECONDS
-    )
+    total_requests = int(target_rps * TEST_DURATION_SECONDS)
 
     tasks = []
 
     start = time.perf_counter()
 
     for index in range(total_requests):
-        scheduled_time = (
-            start
-            + index * interval
-        )
+        scheduled_time = start + index * interval
 
         now = time.perf_counter()
 
@@ -567,9 +491,7 @@ async def run_open_loop_test(
 
     results = await asyncio.gather(*tasks)
 
-    elapsed = (
-        time.perf_counter() - start
-    )
+    elapsed = time.perf_counter() - start
 
     return results, elapsed
 
@@ -577,6 +499,7 @@ async def run_open_loop_test(
 # ============================================================
 # Cache workload
 # ============================================================
+
 
 async def run_cache_test(
     session: aiohttp.ClientSession,
@@ -590,30 +513,18 @@ async def run_cache_test(
     30% are unique.
     """
 
-    repeated_texts = [
-        (
-            f"Industrial maintenance alert "
-            f"pattern {index}"
-        )
-        for index in range(20)
-    ]
+    repeated_texts = [(f"Industrial maintenance alert pattern {index}") for index in range(20)]
 
     interval = 1.0 / target_rps
 
-    total_requests = int(
-        target_rps
-        * TEST_DURATION_SECONDS
-    )
+    total_requests = int(target_rps * TEST_DURATION_SECONDS)
 
     tasks = []
 
     start = time.perf_counter()
 
     for index in range(total_requests):
-        scheduled_time = (
-            start
-            + index * interval
-        )
+        scheduled_time = start + index * interval
 
         now = time.perf_counter()
 
@@ -624,14 +535,9 @@ async def run_cache_test(
 
         # 7 out of every 10 requests use repeated inputs.
         if index % 10 < 7:
-            text = repeated_texts[
-                index % len(repeated_texts)
-            ]
+            text = repeated_texts[index % len(repeated_texts)]
         else:
-            text = (
-                f"Unique industrial cache test "
-                f"{index}-{time.time_ns()}"
-            )
+            text = f"Unique industrial cache test {index}-{time.time_ns()}"
 
         tasks.append(
             asyncio.create_task(
@@ -644,9 +550,7 @@ async def run_cache_test(
 
     results = await asyncio.gather(*tasks)
 
-    elapsed = (
-        time.perf_counter() - start
-    )
+    elapsed = time.perf_counter() - start
 
     return results, elapsed
 
@@ -655,6 +559,7 @@ async def run_cache_test(
 # Result processing
 # ============================================================
 
+
 def build_result(
     mode: str,
     target_rps: int,
@@ -662,47 +567,22 @@ def build_result(
     duration_seconds: float,
     average_batch_size: float | None,
 ) -> BenchmarkResult:
-    successful = [
-        item
-        for item in request_results
-        if item.status == 200
-    ]
+    successful = [item for item in request_results if item.status == 200]
 
-    latencies = [
-        item.latency_ms
-        for item in successful
-    ]
+    latencies = [item.latency_ms for item in successful]
 
-    cache_hits = sum(
-        1
-        for item in successful
-        if item.cache_hit
-    )
+    cache_hits = sum(1 for item in successful if item.cache_hit)
 
     total = len(request_results)
     success_count = len(successful)
 
-    failed_count = (
-        total - success_count
-    )
+    failed_count = total - success_count
 
-    achieved_rps = (
-        success_count / duration_seconds
-        if duration_seconds > 0
-        else 0
-    )
+    achieved_rps = success_count / duration_seconds if duration_seconds > 0 else 0
 
-    average_latency = (
-        sum(latencies) / len(latencies)
-        if latencies
-        else 0
-    )
+    average_latency = sum(latencies) / len(latencies) if latencies else 0
 
-    cache_hit_rate = (
-        cache_hits / success_count
-        if success_count
-        else 0
-    )
+    cache_hit_rate = cache_hits / success_count if success_count else 0
 
     failure_kinds = Counter(
         str(item.status) if item.status else (item.error or "unknown")
@@ -716,10 +596,7 @@ def build_result(
             [item.latency_ms for item in request_results],
             95,
         ),
-        failures_by_kind=";".join(
-            f"{kind}:{count}"
-            for kind, count in failure_kinds.most_common()
-        ),
+        failures_by_kind=";".join(f"{kind}:{count}" for kind, count in failure_kinds.most_common()),
         mode=mode,
         target_rps=target_rps,
         duration_seconds=duration_seconds,
@@ -822,8 +699,7 @@ def save_csv(
                             result.average_batch_size,
                             3,
                         )
-                        if result.average_batch_size
-                        is not None
+                        if result.average_batch_size is not None
                         else ""
                     ),
                     round(result.error_rate, 4),
@@ -839,10 +715,7 @@ def find_result(
     rate: int,
 ) -> BenchmarkResult | None:
     for result in results:
-        if (
-            result.mode == mode
-            and result.target_rps == rate
-        ):
+        if result.mode == mode and result.target_rps == rate:
             return result
 
     return None
@@ -872,68 +745,32 @@ def save_summary(
             rate,
         )
 
-        if (
-            no_batch is None
-            or batching is None
-        ):
+        if no_batch is None or batching is None:
             continue
 
         latency_change = 0.0
 
         if no_batch.p95_ms > 0:
-            latency_change = (
-                (
-                    batching.p95_ms
-                    - no_batch.p95_ms
-                )
-                / no_batch.p95_ms
-                * 100
-            )
+            latency_change = (batching.p95_ms - no_batch.p95_ms) / no_batch.p95_ms * 100
 
         throughput_change = 0.0
 
         if no_batch.achieved_rps > 0:
             throughput_change = (
-                (
-                    batching.achieved_rps
-                    - no_batch.achieved_rps
-                )
-                / no_batch.achieved_rps
-                * 100
+                (batching.achieved_rps - no_batch.achieved_rps) / no_batch.achieved_rps * 100
             )
 
         lines.extend(
             [
                 f"{rate} RPS",
                 "-" * 30,
-                (
-                    "No batching p95: "
-                    f"{no_batch.p95_ms:.2f} ms"
-                ),
-                (
-                    "Batching p95: "
-                    f"{batching.p95_ms:.2f} ms"
-                ),
-                (
-                    "p95 change: "
-                    f"{latency_change:+.2f}%"
-                ),
-                (
-                    "No batching throughput: "
-                    f"{no_batch.achieved_rps:.2f} RPS"
-                ),
-                (
-                    "Batching throughput: "
-                    f"{batching.achieved_rps:.2f} RPS"
-                ),
-                (
-                    "Throughput change: "
-                    f"{throughput_change:+.2f}%"
-                ),
-                (
-                    "Average batch size: "
-                    f"{batching.average_batch_size or 0:.2f}"
-                ),
+                (f"No batching p95: {no_batch.p95_ms:.2f} ms"),
+                (f"Batching p95: {batching.p95_ms:.2f} ms"),
+                (f"p95 change: {latency_change:+.2f}%"),
+                (f"No batching throughput: {no_batch.achieved_rps:.2f} RPS"),
+                (f"Batching throughput: {batching.achieved_rps:.2f} RPS"),
+                (f"Throughput change: {throughput_change:+.2f}%"),
+                (f"Average batch size: {batching.average_batch_size or 0:.2f}"),
                 (
                     "No batching error rate: "
                     f"{no_batch.error_rate:.2%} "
@@ -944,23 +781,13 @@ def save_summary(
                     f"{batching.error_rate:.2%} "
                     f"[{batching.failures_by_kind or 'none'}]"
                 ),
-                (
-                    "No batching p95 incl. failures: "
-                    f"{no_batch.p95_all_ms:.2f} ms"
-                ),
-                (
-                    "Batching p95 incl. failures: "
-                    f"{batching.p95_all_ms:.2f} ms"
-                ),
+                (f"No batching p95 incl. failures: {no_batch.p95_all_ms:.2f} ms"),
+                (f"Batching p95 incl. failures: {batching.p95_all_ms:.2f} ms"),
                 "",
             ]
         )
 
-    cache_results = [
-        result
-        for result in results
-        if result.mode == "cache_heavy"
-    ]
+    cache_results = [result for result in results if result.mode == "cache_heavy"]
 
     if cache_results:
         cache_result = cache_results[0]
@@ -969,26 +796,11 @@ def save_summary(
             [
                 "Cache workload",
                 "-" * 30,
-                (
-                    "Cache hit rate: "
-                    f"{cache_result.cache_hit_rate:.2%}"
-                ),
-                (
-                    "p50 latency: "
-                    f"{cache_result.p50_ms:.2f} ms"
-                ),
-                (
-                    "p95 latency: "
-                    f"{cache_result.p95_ms:.2f} ms"
-                ),
-                (
-                    "Achieved throughput: "
-                    f"{cache_result.achieved_rps:.2f} RPS"
-                ),
-                (
-                    "Error rate: "
-                    f"{cache_result.error_rate:.2%}"
-                ),
+                (f"Cache hit rate: {cache_result.cache_hit_rate:.2%}"),
+                (f"p50 latency: {cache_result.p50_ms:.2f} ms"),
+                (f"p95 latency: {cache_result.p95_ms:.2f} ms"),
+                (f"Achieved throughput: {cache_result.achieved_rps:.2f} RPS"),
+                (f"Error rate: {cache_result.error_rate:.2%}"),
                 "",
             ]
         )
@@ -1003,16 +815,14 @@ def save_summary(
 # Individual benchmark
 # ============================================================
 
+
 async def benchmark_configuration(
     session: aiohttp.ClientSession,
     mode: str,
     target_rps: int,
     batching: bool,
 ) -> BenchmarkResult:
-    print(
-        f"\nStarting {mode} @ "
-        f"{target_rps} RPS"
-    )
+    print(f"\nStarting {mode} @ {target_rps} RPS")
 
     await wait_until_drained(session)
 
@@ -1033,25 +843,17 @@ async def benchmark_configuration(
         (
             before_sum,
             before_count,
-        ) = await get_batch_metric_snapshot(
-            session
-        )
+        ) = await get_batch_metric_snapshot(session)
 
-    request_results, elapsed = (
-        await run_open_loop_test(
-            session,
-            mode,
-            target_rps,
-        )
+    request_results, elapsed = await run_open_loop_test(
+        session,
+        mode,
+        target_rps,
     )
 
-    print(
-        "Waiting for Prometheus scrape..."
-    )
+    print("Waiting for Prometheus scrape...")
 
-    await asyncio.sleep(
-        PROMETHEUS_SETTLE_SECONDS
-    )
+    await asyncio.sleep(PROMETHEUS_SETTLE_SECONDS)
 
     average_batch_size = None
 
@@ -1059,22 +861,14 @@ async def benchmark_configuration(
         (
             after_sum,
             after_count,
-        ) = await get_batch_metric_snapshot(
-            session
-        )
+        ) = await get_batch_metric_snapshot(session)
 
-        delta_sum = (
-            after_sum - before_sum
-        )
+        delta_sum = after_sum - before_sum
 
-        delta_count = (
-            after_count - before_count
-        )
+        delta_count = after_count - before_count
 
         if delta_count > 0:
-            average_batch_size = (
-                delta_sum / delta_count
-            )
+            average_batch_size = delta_sum / delta_count
 
     else:
         # No batching means each model execution
@@ -1097,6 +891,7 @@ async def benchmark_configuration(
 # ============================================================
 # Main benchmark
 # ============================================================
+
 
 def git_output(*args: str) -> str:
     try:
@@ -1153,35 +948,49 @@ def save_machine_info() -> None:
 
     if sys.platform == "win32":
         cpu_name = optional_output(
-            ["powershell", "-NoProfile", "-Command",
-             "(Get-CimInstance Win32_Processor).Name"]
+            ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"]
         )
-        ram = optional_output(
-            ["powershell", "-NoProfile", "-Command",
-             "[math]::Round((Get-CimInstance Win32_ComputerSystem)"
-             ".TotalPhysicalMemory / 1GB, 1)"]
-        ) + " GiB"
+        ram = (
+            optional_output(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "[math]::Round((Get-CimInstance Win32_ComputerSystem)"
+                    ".TotalPhysicalMemory / 1GB, 1)",
+                ]
+            )
+            + " GiB"
+        )
 
     docker_vm = optional_output(
-        ["docker", "info", "--format",
-         "{{.NCPU}} CPUs, {{.MemTotal}} bytes memory, "
-         "server {{.ServerVersion}}"]
+        [
+            "docker",
+            "info",
+            "--format",
+            "{{.NCPU}} CPUs, {{.MemTotal}} bytes memory, server {{.ServerVersion}}",
+        ]
     )
-    k8s_version = optional_output(
-        ["kubectl", "version", "-o", "json"]
-    )
+    k8s_version = optional_output(["kubectl", "version", "-o", "json"])
     try:
         k8s_version = json.loads(k8s_version)["serverVersion"]["gitVersion"]
     except Exception:
         pass
 
     configmap = optional_output(
-        ["kubectl", "get", "configmap", CONFIGMAP, "-n", NAMESPACE,
-         "-o", "jsonpath={.data}"]
+        ["kubectl", "get", "configmap", CONFIGMAP, "-n", NAMESPACE, "-o", "jsonpath={.data}"]
     )
     worker_resources = optional_output(
-        ["kubectl", "get", "deployment", WORKER_DEPLOYMENT, "-n", NAMESPACE,
-         "-o", "jsonpath={.spec.template.spec.containers[0].resources}"]
+        [
+            "kubectl",
+            "get",
+            "deployment",
+            WORKER_DEPLOYMENT,
+            "-n",
+            NAMESPACE,
+            "-o",
+            "jsonpath={.spec.template.spec.containers[0].resources}",
+        ]
     )
 
     lines = [
@@ -1213,8 +1022,10 @@ async def preflight(session: aiohttp.ClientSession) -> None:
     health_url = TARGET_URL.rsplit("/v1/", 1)[0] + "/healthz"
     checks = [
         (health_url, "Is the stack deployed? kubectl get pods -n inferedge"),
-        (f"{PROMETHEUS_URL}/-/ready",
-         "Start: kubectl port-forward -n inferedge svc/prometheus 9091:9090"),
+        (
+            f"{PROMETHEUS_URL}/-/ready",
+            "Start: kubectl port-forward -n inferedge svc/prometheus 9091:9090",
+        ),
     ]
 
     for url, hint in checks:
@@ -1241,9 +1052,7 @@ async def main():
         "============================================================"
     )
 
-    timeout = aiohttp.ClientTimeout(
-        total=REQUEST_TIMEOUT_SECONDS
-    )
+    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
 
     connector = aiohttp.TCPConnector(
         limit=1000,
@@ -1265,13 +1074,11 @@ async def main():
         set_batching(False)
 
         for rate in RATES:
-            result = (
-                await benchmark_configuration(
-                    session=session,
-                    mode="onnx_no_batching",
-                    target_rps=rate,
-                    batching=False,
-                )
+            result = await benchmark_configuration(
+                session=session,
+                mode="onnx_no_batching",
+                target_rps=rate,
+                batching=False,
             )
 
             results.append(result)
@@ -1283,13 +1090,11 @@ async def main():
         set_batching(True)
 
         for rate in RATES:
-            result = (
-                await benchmark_configuration(
-                    session=session,
-                    mode="onnx_dynamic_batching",
-                    target_rps=rate,
-                    batching=True,
-                )
+            result = await benchmark_configuration(
+                session=session,
+                mode="onnx_dynamic_batching",
+                target_rps=rate,
+                batching=True,
             )
 
             results.append(result)
@@ -1309,11 +1114,9 @@ async def main():
 
         flush_redis()
 
-        request_results, elapsed = (
-            await run_cache_test(
-                session,
-                target_rps=50,
-            )
+        request_results, elapsed = await run_cache_test(
+            session,
+            target_rps=50,
         )
 
         cache_result = build_result(
@@ -1324,13 +1127,9 @@ async def main():
             average_batch_size=None,
         )
 
-        results.append(
-            cache_result
-        )
+        results.append(cache_result)
 
-        print_result(
-            cache_result
-        )
+        print_result(cache_result)
 
     # --------------------------------------------------------
     # Save artifacts
@@ -1339,20 +1138,11 @@ async def main():
     save_csv(results)
     save_summary(results)
 
-    print(
-        "\n"
-        "============================================================"
-    )
+    print("\n============================================================")
     print("Benchmark complete.")
-    print(
-        f"CSV     : {RESULTS_CSV}"
-    )
-    print(
-        f"Summary : {SUMMARY_FILE}"
-    )
-    print(
-        "============================================================"
-    )
+    print(f"CSV     : {RESULTS_CSV}")
+    print(f"Summary : {SUMMARY_FILE}")
+    print("============================================================")
 
 
 if __name__ == "__main__":
@@ -1364,14 +1154,8 @@ if __name__ == "__main__":
         # production configuration.
         try:
             if CONFIG_CHANGED:
-                print(
-                    "\nRestoring "
-                    "BATCHING_ENABLED=true..."
-                )
+                print("\nRestoring BATCHING_ENABLED=true...")
                 set_batching(True)
 
         except Exception as exc:
-            print(
-                "WARNING: Failed to restore batching: "
-                f"{exc}"
-            )
+            print(f"WARNING: Failed to restore batching: {exc}")

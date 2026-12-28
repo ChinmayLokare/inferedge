@@ -1,8 +1,7 @@
 from pathlib import Path
 
-from transformers import AutoModel, AutoTokenizer
 import torch
-
+from transformers import AutoModel, AutoTokenizer
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -20,44 +19,22 @@ def main():
 
     sample_text = "Motor bearing overheating"
 
-    inputs = tokenizer(
-        sample_text,
-        return_tensors="pt",
-        padding=True,
-        truncation=True
-    )
+    inputs = tokenizer(sample_text, return_tensors="pt", padding=True, truncation=True)
 
     print(f"Exporting ONNX model to: {OUTPUT_PATH}")
 
     torch.onnx.export(
         model,
-        (
-            inputs["input_ids"],
-            inputs["attention_mask"]
-        ),
+        (inputs["input_ids"], inputs["attention_mask"]),
         str(OUTPUT_PATH),
-        input_names=[
-            "input_ids",
-            "attention_mask"
-        ],
-        output_names=[
-            "last_hidden_state"
-        ],
+        input_names=["input_ids", "attention_mask"],
+        output_names=["last_hidden_state"],
         dynamic_axes={
-            "input_ids": {
-                0: "batch_size",
-                1: "sequence_length"
-            },
-            "attention_mask": {
-                0: "batch_size",
-                1: "sequence_length"
-            },
-            "last_hidden_state": {
-                0: "batch_size",
-                1: "sequence_length"
-            }
+            "input_ids": {0: "batch_size", 1: "sequence_length"},
+            "attention_mask": {0: "batch_size", 1: "sequence_length"},
+            "last_hidden_state": {0: "batch_size", 1: "sequence_length"},
         },
-        opset_version=17
+        opset_version=17,
     )
 
     print("ONNX export complete.")

@@ -1,0 +1,26 @@
+# Tool settings for the Python code in this repo (worker, model tools, bench).
+# Not a package: dependencies live in each folder's requirements*.txt until
+# M1 moves the worker to uv. New packages (autopilot/, mcp/) get their own
+# pyproject.toml.
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".venv", "*.md"]   # never reformat code blocks in docs
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["worker/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.pyright]
+include = ["worker", "bench", "model"]
+exclude = ["**/.venv", "**/__pycache__"]
+extraPaths = ["worker"]
+pythonVersion = "3.12"
+typeCheckingMode = "basic"
+venvPath = "."
+venv = ".venv"

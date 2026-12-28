@@ -26,13 +26,9 @@ class JobProcessor:
 
     async def start(self):
         if self._task is None:
-            self._task = asyncio.create_task(
-                self._job_loop()
-            )
+            self._task = asyncio.create_task(self._job_loop())
 
-            self._task.add_done_callback(
-                self._task_done
-            )
+            self._task.add_done_callback(self._task_done)
 
     async def stop(self):
         if self._task is not None:
@@ -59,8 +55,7 @@ class JobProcessor:
 
         if exception is not None:
             print(
-                f"JOB PROCESSOR CRASHED: "
-                f"{type(exception).__name__}: {exception}",
+                f"JOB PROCESSOR CRASHED: {type(exception).__name__}: {exception}",
                 flush=True,
             )
         else:
@@ -107,8 +102,7 @@ class JobProcessor:
 
             except Exception as exc:
                 print(
-                    f"Job processor error: "
-                    f"{type(exc).__name__}: {exc}",
+                    f"Job processor error: {type(exc).__name__}: {exc}",
                     flush=True,
                 )
 
@@ -164,8 +158,7 @@ class JobProcessor:
 
         except Exception as exc:
             print(
-                f"Job failed: {job_id}: "
-                f"{type(exc).__name__}: {exc}",
+                f"Job failed: {job_id}: {type(exc).__name__}: {exc}",
                 flush=True,
             )
 
@@ -185,8 +178,6 @@ class JobProcessor:
 
             except Exception as redis_exc:
                 print(
-                    f"Failed to store job failure: "
-                    f"{type(redis_exc).__name__}: "
-                    f"{redis_exc}",
+                    f"Failed to store job failure: {type(redis_exc).__name__}: {redis_exc}",
                     flush=True,
                 )

@@ -2,16 +2,16 @@ import asyncio
 import os
 import time
 
+from batcher import DynamicBatcher
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from jobs import JobProcessor
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     generate_latest,
 )
+from pydantic import BaseModel, Field
 
-from batcher import DynamicBatcher
-from jobs import JobProcessor
 from model import EmbeddingModel
 
 app = FastAPI(
@@ -51,18 +51,11 @@ async def startup_event():
 
     model = EmbeddingModel()
 
-    batching_enabled = (
-        os.getenv("BATCHING_ENABLED", "true").lower()
-        == "true"
-    )
+    batching_enabled = os.getenv("BATCHING_ENABLED", "true").lower() == "true"
 
-    max_batch_size = int(
-        os.getenv("MAX_BATCH_SIZE", "16")
-    )
+    max_batch_size = int(os.getenv("MAX_BATCH_SIZE", "16"))
 
-    max_wait_ms = int(
-        os.getenv("MAX_WAIT_MS", "10")
-    )
+    max_wait_ms = int(os.getenv("MAX_WAIT_MS", "10"))
 
     if batching_enabled:
         batcher = DynamicBatcher(
@@ -74,9 +67,7 @@ async def startup_event():
         await batcher.start()
 
         print(
-            f"Dynamic batching enabled: "
-            f"max_batch_size={max_batch_size}, "
-            f"max_wait_ms={max_wait_ms}",
+            f"Dynamic batching enabled: max_batch_size={max_batch_size}, max_wait_ms={max_wait_ms}",
             flush=True,
         )
 
@@ -84,8 +75,7 @@ async def startup_event():
         batcher = None
 
         print(
-            "Dynamic batching disabled. "
-            "Using direct ONNX inference.",
+            "Dynamic batching disabled. Using direct ONNX inference.",
             flush=True,
         )
 
@@ -115,9 +105,7 @@ async def health():
         "model_loaded": model is not None,
         "batching_enabled": batching_enabled,
         "batcher_running": (
-            batcher is not None
-            and batcher._task is not None
-            and not batcher._task.done()
+            batcher is not None and batcher._task is not None and not batcher._task.done()
         ),
         "job_processor_running": (
             job_processor is not None
@@ -138,11 +126,7 @@ async def infer(request: InferenceRequest):
             detail="Model is not ready",
         )
 
-    cleaned_texts = [
-        text.strip()
-        for text in request.texts
-        if text.strip()
-    ]
+    cleaned_texts = [text.strip() for text in request.texts if text.strip()]
 
     if not cleaned_texts:
         raise HTTPException(
@@ -157,12 +141,7 @@ async def infer(request: InferenceRequest):
                 detail="Batcher is not ready",
             )
 
-        results = await asyncio.gather(
-            *[
-                batcher.infer(text)
-                for text in cleaned_texts
-            ]
-        )
+        results = await asyncio.gather(*[batcher.infer(text) for text in cleaned_texts])
 
     else:
         start = time.perf_counter()
@@ -172,9 +151,7 @@ async def infer(request: InferenceRequest):
             cleaned_texts,
         )
 
-        inference_ms = (
-            time.perf_counter() - start
-        ) * 1000
+        inference_ms = (time.perf_counter() - start) * 1000
 
         results = [
             {
@@ -186,17 +163,10 @@ async def infer(request: InferenceRequest):
                 ),
                 "queue_wait_ms": 0.0,
             }
-            for index in range(
-                len(cleaned_texts)
-            )
+            for index in range(len(cleaned_texts))
         ]
 
-    return InferenceResponse(
-        results=[
-            SingleInferenceResult(**result)
-            for result in results
-        ]
-    )
+    return InferenceResponse(results=[SingleInferenceResult(**result) for result in results])
 
 
 @app.get("/metrics")

@@ -7,7 +7,6 @@ import onnxruntime as ort
 from sentence_transformers import SentenceTransformer
 from transformers import AutoTokenizer
 
-
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -18,32 +17,17 @@ THRESHOLDS_PATH = BASE_DIR / "parity.toml"
 def mean_pooling(last_hidden_state, attention_mask):
     mask = np.expand_dims(attention_mask, axis=-1)
 
-    summed = np.sum(
-        last_hidden_state * mask,
-        axis=1
-    )
+    summed = np.sum(last_hidden_state * mask, axis=1)
 
-    counts = np.clip(
-        np.sum(mask, axis=1),
-        a_min=1e-9,
-        a_max=None
-    )
+    counts = np.clip(np.sum(mask, axis=1), a_min=1e-9, a_max=None)
 
     return summed / counts
 
 
 def normalize(embeddings):
-    norms = np.linalg.norm(
-        embeddings,
-        axis=1,
-        keepdims=True
-    )
+    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
 
-    return embeddings / np.clip(
-        norms,
-        a_min=1e-12,
-        a_max=None
-    )
+    return embeddings / np.clip(norms, a_min=1e-12, a_max=None)
 
 
 def main() -> int:
@@ -55,7 +39,7 @@ def main() -> int:
         "Motor bearing overheating",
         "Pump pressure dropped below threshold",
         "Conveyor belt vibration increased",
-        "Cooling fan failure detected"
+        "Cooling fan failure detected",
     ]
 
     print("Running PyTorch baseline...")
@@ -63,53 +47,35 @@ def main() -> int:
     pytorch_model = SentenceTransformer(MODEL_NAME)
 
     pytorch_embeddings = pytorch_model.encode(
-        texts,
-        convert_to_numpy=True,
-        normalize_embeddings=True
+        texts, convert_to_numpy=True, normalize_embeddings=True
     )
 
     print("Running ONNX model...")
 
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
 
-    session = ort.InferenceSession(
-        str(ONNX_PATH),
-        providers=["CPUExecutionProvider"]
-    )
+    session = ort.InferenceSession(str(ONNX_PATH), providers=["CPUExecutionProvider"])
 
-    encoded = tokenizer(
-        texts,
-        return_tensors="np",
-        padding=True,
-        truncation=True
-    )
+    encoded = tokenizer(texts, return_tensors="np", padding=True, truncation=True)
 
     outputs = session.run(
         None,
         {
             "input_ids": encoded["input_ids"].astype(np.int64),
-            "attention_mask": encoded["attention_mask"].astype(np.int64)
-        }
+            "attention_mask": encoded["attention_mask"].astype(np.int64),
+        },
     )
 
-    onnx_embeddings = mean_pooling(
-        outputs[0],
-        encoded["attention_mask"]
-    )
+    onnx_embeddings = mean_pooling(outputs[0], encoded["attention_mask"])
 
     onnx_embeddings = normalize(onnx_embeddings)
 
-    absolute_difference = np.abs(
-        pytorch_embeddings - onnx_embeddings
-    )
+    absolute_difference = np.abs(pytorch_embeddings - onnx_embeddings)
 
     max_difference = np.max(absolute_difference)
     mean_difference = np.mean(absolute_difference)
 
-    cosine_similarities = np.sum(
-        pytorch_embeddings * onnx_embeddings,
-        axis=1
-    )
+    cosine_similarities = np.sum(pytorch_embeddings * onnx_embeddings, axis=1)
 
     print("\nParity results")
     print(f"Max absolute difference:  {max_difference:.8f}")
@@ -117,16 +83,13 @@ def main() -> int:
 
     print("\nCosine similarity per sentence:")
 
-    for text, similarity in zip(texts, cosine_similarities):
+    for text, similarity in zip(texts, cosine_similarities, strict=True):
         print(f"{similarity:.8f}  |  {text}")
 
     worst_cosine = float(np.min(cosine_similarities))
     passed = max_difference <= max_allowed and worst_cosine >= min_cosine
 
-    print(
-        f"\nThresholds: max_abs_diff <= {max_allowed}, "
-        f"min_cosine >= {min_cosine}"
-    )
+    print(f"\nThresholds: max_abs_diff <= {max_allowed}, min_cosine >= {min_cosine}")
     print("PARITY PASSED" if passed else "PARITY FAILED")
 
     return 0 if passed else 1

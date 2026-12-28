@@ -9,6 +9,7 @@ from metrics import (
     INFERENCE_QUEUE_DEPTH,
     INFERENCE_REQUESTS_TOTAL,
 )
+
 from model import EmbeddingModel
 
 
@@ -35,9 +36,7 @@ class DynamicBatcher:
 
     async def start(self):
         if self._task is None:
-            self._task = asyncio.create_task(
-                self._batch_loop()
-            )
+            self._task = asyncio.create_task(self._batch_loop())
 
     async def stop(self):
         if self._task is not None:
@@ -63,9 +62,7 @@ class DynamicBatcher:
 
         await self.queue.put(item)
 
-        INFERENCE_QUEUE_DEPTH.set(
-            self.queue.qsize()
-        )
+        INFERENCE_QUEUE_DEPTH.set(self.queue.qsize())
 
         return await future
 
@@ -73,22 +70,14 @@ class DynamicBatcher:
         while True:
             first_item = await self.queue.get()
 
-            INFERENCE_QUEUE_DEPTH.set(
-                self.queue.qsize()
-            )
+            INFERENCE_QUEUE_DEPTH.set(self.queue.qsize())
 
             batch = [first_item]
 
-            deadline = (
-                time.perf_counter()
-                + self.max_wait_seconds
-            )
+            deadline = time.perf_counter() + self.max_wait_seconds
 
             while len(batch) < self.max_batch_size:
-                remaining = (
-                    deadline
-                    - time.perf_counter()
-                )
+                remaining = deadline - time.perf_counter()
 
                 if remaining <= 0:
                     break
@@ -101,11 +90,9 @@ class DynamicBatcher:
 
                     batch.append(item)
 
-                    INFERENCE_QUEUE_DEPTH.set(
-                        self.queue.qsize()
-                    )
+                    INFERENCE_QUEUE_DEPTH.set(self.queue.qsize())
 
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     break
 
             await self._process_batch(batch)
@@ -114,10 +101,7 @@ class DynamicBatcher:
         self,
         batch: list[BatchItem],
     ):
-        texts = [
-            item.text
-            for item in batch
-        ]
+        texts = [item.text for item in batch]
 
         start = time.perf_counter()
 
@@ -127,42 +111,23 @@ class DynamicBatcher:
                 texts,
             )
 
-            inference_seconds = (
-                time.perf_counter()
-                - start
-            )
+            inference_seconds = time.perf_counter() - start
 
-            inference_ms = (
-                inference_seconds
-                * 1000
-            )
+            inference_ms = inference_seconds * 1000
 
-            INFERENCE_DURATION_SECONDS.observe(
-                inference_seconds
-            )
+            INFERENCE_DURATION_SECONDS.observe(inference_seconds)
 
-            INFERENCE_BATCH_SIZE.observe(
-                len(batch)
-            )
+            INFERENCE_BATCH_SIZE.observe(len(batch))
 
-            INFERENCE_REQUESTS_TOTAL.inc(
-                len(batch)
-            )
+            INFERENCE_REQUESTS_TOTAL.inc(len(batch))
 
             for index, item in enumerate(batch):
-                queue_wait_seconds = (
-                    start
-                    - item.enqueued_at
-                )
+                queue_wait_seconds = start - item.enqueued_at
 
-                INFERENCE_BATCH_WAIT_SECONDS.observe(
-                    queue_wait_seconds
-                )
+                INFERENCE_BATCH_WAIT_SECONDS.observe(queue_wait_seconds)
 
                 result = {
-                    "embedding": (
-                        embeddings[index].tolist()
-                    ),
+                    "embedding": (embeddings[index].tolist()),
                     "batch_size": len(batch),
                     "inference_ms": round(
                         inference_ms,
@@ -175,18 +140,12 @@ class DynamicBatcher:
                 }
 
                 if not item.future.done():
-                    item.future.set_result(
-                        result
-                    )
+                    item.future.set_result(result)
 
         except Exception as exc:
             for item in batch:
                 if not item.future.done():
-                    item.future.set_exception(
-                        exc
-                    )
+                    item.future.set_exception(exc)
 
         finally:
-            INFERENCE_QUEUE_DEPTH.set(
-                self.queue.qsize()
-            )
+            INFERENCE_QUEUE_DEPTH.set(self.queue.qsize())

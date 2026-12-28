@@ -1,7 +1,7 @@
 """Combine repeated benchmark runs into one table of medians and ranges.
 
 Usage:
-    python bench/aggregate.py bench/reports/2026-12-27-abc1234-r1 bench/reports/2026-12-27-abc1234-r2 ...
+    python bench/aggregate.py bench/reports/<run>-r1 bench/reports/<run>-r2 ...
     python bench/aggregate.py --out bench/reports/baseline-v1.md <run dirs...>
 
 Prints a Markdown table: median value, and [min-max] across runs.
@@ -69,7 +69,7 @@ def aggregate(run_dirs: list[Path]) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Combine repeated benchmark runs.")
     parser.add_argument("run_dirs", nargs="+", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()

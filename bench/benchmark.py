@@ -52,6 +52,10 @@ DRAIN_PROBE_MAX_MS = 200
 DRAIN_CONSECUTIVE_OK = 3
 DRAIN_TIMEOUT_SECONDS = 180
 
+# For A/B runs: the commit whose images are deployed, when it isn't the
+# harness's own checkout. Names the run folder; machine.txt records both.
+DEPLOYED_COMMIT = os.getenv("BENCH_DEPLOYED_COMMIT", "").strip()
+
 BENCH_DIR = Path(__file__).resolve().parent
 REPO_DIR = BENCH_DIR.parent
 REPORTS_DIR = BENCH_DIR / "reports"
@@ -923,12 +927,15 @@ def prepare_run_dir() -> None:
     """Point the output files at bench/reports/<date>-<commit>[-dirty]-r<n>/."""
     global RUN_DIR, RESULTS_CSV, SUMMARY_FILE, MACHINE_FILE
 
-    commit = git_output("rev-parse", "--short", "HEAD")
-    dirty = git_output("status", "--porcelain", "--untracked-files=no")
-    name = f"{dt.date.today().isoformat()}-{commit}"
+    if DEPLOYED_COMMIT:
+        name = f"{dt.date.today().isoformat()}-{DEPLOYED_COMMIT[:7]}"
+    else:
+        commit = git_output("rev-parse", "--short", "HEAD")
+        dirty = git_output("status", "--porcelain", "--untracked-files=no")
+        name = f"{dt.date.today().isoformat()}-{commit}"
 
-    if dirty and dirty != "unknown":
-        name += "-dirty"
+        if dirty and dirty != "unknown":
+            name += "-dirty"
 
     repeat = 1
     while (REPORTS_DIR / f"{name}-r{repeat}").exists():
@@ -939,6 +946,32 @@ def prepare_run_dir() -> None:
     RESULTS_CSV = RUN_DIR / "results.csv"
     SUMMARY_FILE = RUN_DIR / "summary.txt"
     MACHINE_FILE = RUN_DIR / "machine.txt"
+
+
+def host_memory() -> str:
+    """Free host memory and paging rate. Low memory slows every run (M1 step 3)."""
+    if sys.platform == "win32":
+        return optional_output(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "$m = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; "
+                '"$($m.AvailableMBytes) MB available, $($m.PagesPersec) pages/s"',
+            ]
+        )
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return f"{int(line.split()[1]) // 1024} MB available"
+    except OSError:
+        pass
+    return "unknown"
+
+
+def append_machine_info(line: str) -> None:
+    with MACHINE_FILE.open("a", encoding="utf-8") as file:
+        file.write(line + "\n")
 
 
 def save_machine_info() -> None:
@@ -995,7 +1028,9 @@ def save_machine_info() -> None:
 
     lines = [
         f"date: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
-        f"commit: {git_output('rev-parse', 'HEAD')}",
+        f"commit: {DEPLOYED_COMMIT or git_output('rev-parse', 'HEAD')}"
+        + (" (deployed images; set by BENCH_DEPLOYED_COMMIT)" if DEPLOYED_COMMIT else ""),
+        f"harness commit: {git_output('rev-parse', 'HEAD')}",
         f"branch: {git_output('rev-parse', '--abbrev-ref', 'HEAD')}",
         f"uncommitted changes to tracked files: "
         f"{'yes' if RUN_DIR.name.endswith('-dirty') else 'no'}",
@@ -1012,6 +1047,7 @@ def save_machine_info() -> None:
         f"client timeout: {REQUEST_TIMEOUT_SECONDS} s",
         f"configmap at start: {configmap}",
         f"worker resources: {worker_resources}",
+        f"host memory at start: {host_memory()}",
     ]
 
     MACHINE_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -1137,6 +1173,7 @@ async def main():
 
     save_csv(results)
     save_summary(results)
+    append_machine_info(f"host memory at end: {host_memory()}")
 
     print("\n============================================================")
     print("Benchmark complete.")

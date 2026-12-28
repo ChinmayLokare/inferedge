@@ -56,7 +56,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - Every change to serving behavior re-runs the benchmark. Every change to Autopilot prompts, menus or models re-runs the scenario suite.
 - Change infrastructure only through code: manifests, Helm, Terraform. Never `kubectl edit` or a cloud console.
   - One exception: `bench/benchmark.py` toggles `BATCHING_ENABLED` on the local cluster and restores it.
-- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc (so the first is `0009`).
+- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc. Latest: [0009](docs/adr/0009-benchmark-repeat-runs.md).
 - **`docs/code-map.md` must match the code.** Update it in the same change; its checklist says when.
 - **`interview/` must match the code.**
   - Write `interview/M<n>-<name>.md` when a milestone is done, before its commit.

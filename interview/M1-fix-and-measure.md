@@ -16,10 +16,11 @@
 - **Fix:** one shared client with up to 256 idle connections ([gateway/httpconfig.go](../gateway/httpconfig.go)), plus a test that fails if connections stop being reused.
 - **Result:** at 50 RPS with batching, achieved throughput went from 18.3 [8.1 to 30.2] to 38.2 [34.8 to 42.2] RPS, with 0% failures in all 3 runs (was 45% [9% to 76%]). The M0 collapse didn't happen. Likely cause: connection churn added work exactly when the worker was saturated. Not proven yet, since the step also changed two other things ([bench/reports/m1-step1-hygiene.md](../bench/reports/m1-step1-hygiene.md)).
 
-### Problem 3: The cache workload got slightly slower (open)
+### Problem 3: The cache workload got slightly slower (closed: noise)
 - **Symptom:** after step 1, the cache workload's p95 rose from 71 [49 to 75] ms to 82 [77 to 122] ms; the ranges don't overlap.
 - **Cause:** unknown. Watching it in the next steps' runs before guessing.
 - **Update (step 3):** step 1 re-run on 2026-12-28 gives 85 [60 to 91] ms, close to its first 82, and step 3 gives 87 [56 to 132] ms ([bench/reports/m1-step3-cache-key.md](../bench/reports/m1-step3-cache-key.md)). The baseline's 71 was not re-run, so whether step 1 changed it is still unknown.
+- **Closed (step 4):** step 3 measured again gives 72 [63 to 80] ms and step 4 gives 61 [55 to 128] ms ([bench/reports/m1-step4-embed-api.md](../bench/reports/m1-step4-embed-api.md)). Across steps 1 to 4 the medians range from 61 to 87 ms and single runs from 55 to 132 ms; the baseline's 71 is inside that. No regression; the first comparison was noise between two sets of 3 runs.
 
 ### Problem 4: YAML turned a checksum into a number 🔢
 - **Symptom:** a registry test with an all-zero checksum crashed with `TypeError: 'int' object is not subscriptable` instead of reporting a mismatch.

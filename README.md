@@ -383,19 +383,23 @@ This demonstrates a second workload pattern alongside synchronous inference with
 
 # Bounded Admission Control
 
-The Go gateway limits the number of requests admitted concurrently.
-
-The default capacity is:
+The Go gateway limits how many texts are in flight to the worker at once (M1 step 6). The limit comes from Little's law, measured capacity times a latency target:
 
 ```text
-ADMISSION_QUEUE_SIZE=500
+INTERACTIVE_CAPACITY_RPS=19.9         # median of 3 rate sweeps (bench/sweep.py)
+ADMISSION_LATENCY_TARGET_MS=200
+# limit = ceil(19.9 x 0.2) = 4 texts in flight
 ```
 
-When capacity is exhausted, new requests are rejected with:
+Cache hits don't count, because they never reach the worker. When the limit is reached, new requests are rejected at once with:
 
 ```http
 503 Service Unavailable
+Retry-After: 1
+{"error": {"code": "overloaded", "message": "server is busy"}}
 ```
+
+v1 used a fixed limit of 500 requests (`ADMISSION_QUEUE_SIZE`), far above what one worker can finish in time.
 
 This prevents unlimited request accumulation during overload.
 
@@ -484,7 +488,8 @@ CACHE_ENABLED
 BATCHING_ENABLED
 MAX_BATCH_SIZE
 MAX_WAIT_MS
-ADMISSION_QUEUE_SIZE
+INTERACTIVE_CAPACITY_RPS
+ADMISSION_LATENCY_TARGET_MS
 ```
 
 Readiness and liveness probes are configured for the gateway, worker, and Redis.
@@ -804,7 +809,9 @@ Important environment variables:
 | `BATCHING_ENABLED` | `true` | Enable dynamic batching |
 | `MAX_BATCH_SIZE` | `16` | Maximum inference batch size |
 | `MAX_WAIT_MS` | `10` | Maximum batching window |
-| `ADMISSION_QUEUE_SIZE` | `500` | Maximum concurrently admitted gateway requests |
+| `INTERACTIVE_CAPACITY_RPS` | `19.9` | Sustainable throughput from `bench/sweep.py`; admission input |
+| `ADMISSION_LATENCY_TARGET_MS` | `200` | Latency target; admission limit = capacity x target |
+| `ADMISSION_LIMIT` | unset | Optional override of the computed limit |
 
 ---
 

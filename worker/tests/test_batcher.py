@@ -120,3 +120,37 @@ async def test_request_expiring_in_the_queue_never_reaches_the_model(fake_model)
 async def test_no_deadline_never_expires(fake_model):
     [result] = await run_batcher(fake_model, ["pump"])
     assert result["embedding"][0] == 4.0
+
+
+async def test_request_that_cannot_finish_in_time_is_skipped(fake_model):
+    batcher = DynamicBatcher(fake_model, max_batch_size=16, max_wait_ms=10)  # type: ignore[arg-type]
+    batcher.expected_inference_seconds = 0.5  # pretend batches take 500 ms
+    await batcher.start()
+    try:
+        tight, roomy = await asyncio.wait_for(
+            asyncio.gather(
+                batcher.infer("tight", deadline=time.monotonic() + 0.2),
+                batcher.infer("roomy", deadline=time.monotonic() + 5),
+                return_exceptions=True,
+            ),
+            2,
+        )
+    finally:
+        await batcher.stop()
+
+    assert isinstance(tight, DeadlineExceeded)
+    assert isinstance(roomy, dict)
+    assert fake_model.batches == [["roomy"]]
+
+
+async def test_estimate_learns_from_batches(fake_model):
+    batcher = DynamicBatcher(fake_model, max_batch_size=16, max_wait_ms=10)  # type: ignore[arg-type]
+    assert batcher.expected_inference_seconds is None
+    await batcher.start()
+    try:
+        await asyncio.wait_for(batcher.infer("pump"), 2)
+    finally:
+        await batcher.stop()
+
+    assert batcher.expected_inference_seconds is not None
+    assert batcher.expected_inference_seconds >= 0

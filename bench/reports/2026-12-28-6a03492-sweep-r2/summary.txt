@@ -1,0 +1,19 @@
+InferEdge rate sweep
+endpoint: http://inferedge.local/v1/embed, deadline_ms 30000, 20 s per rate
+sustainable = highest rate that, with every lower rate, has >= 95% succeeding and p95 <= 200 ms
+
+| offered RPS | succeeded/s | error rate | p50 ms | p95 ms | failures |
+|---|---|---|---|---|---|
+| 10 | 10.0 | 0.0% | 26 | 103 | none |
+| 15 | 15.0 | 0.0% | 45 | 126 | none |
+| 20 | 20.0 | 0.0% | 106 | 350 | none |
+| 25 | 22.5 | 0.0% | 453 | 2500 | none |
+| 30 | 29.8 | 0.0% | 114 | 322 | none |
+| 35 | 35.0 | 0.0% | 126 | 879 | none |
+| 40 | 39.9 | 0.0% | 103 | 341 | none |
+| 45 | 44.9 | 0.0% | 88 | 202 | none |
+| 50 | 43.9 | 0.0% | 2276 | 3030 | none |
+| 60 | 43.2 | 0.0% | 1558 | 7004 | none |
+
+sustainable throughput: 15.0 RPS (offered 15)
+peak succeeded/s: 44.9

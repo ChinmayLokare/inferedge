@@ -74,3 +74,9 @@
 - **Cause:** the worker only dropped a request whose deadline had already passed when inference would start. Under overload, queue wait plus a batch's inference time exceeds 500 ms, so almost every request it computed finished after the gateway had given up: all of the work, none of the value. Without batching it was worse: every request ran at once in its own thread and all of them missed the deadline together.
 - **Lesson:** a deadline bounds how long a client waits; it doesn't stop the server from doing useless work. You need admission (limit what is in flight to what can finish in time) alongside it.
 - **Fix:** step 6.
+
+### Problem 13: Measuring capacity on a laptop that was out of memory 📏 (open)
+- **Symptom:** three rate sweeps on the same code gave capacities of 19.9, 15.0 and 24.9 RPS. Single rates jumped between about 200 ms and several seconds p95 from sweep to sweep, and `make check` took over 10 minutes instead of under 2.
+- **Cause:** the host had as little as 21 MB free with up to 55,000 pages/s of paging (recorded in each run's `machine.txt`). The first sweep's rule also let a lucky 45 RPS count after 35 and 40 had failed, and it had no warm-up.
+- **Fix so far:** the sweep warms up first and counts a rate only if every lower rate also passed, with the 200 ms latency target as its p95 bar. Admission uses the median, 19.9 RPS, giving a limit of 4 texts. The step-6 A/B benchmark is held until the machine has enough free memory.
+- **Lesson:** a capacity number is only as good as the machine it was measured on; record the machine's state and treat the result as one config value to re-measure, not a constant.

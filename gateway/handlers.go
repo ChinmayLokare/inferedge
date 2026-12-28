@@ -171,6 +171,12 @@ func embedTexts(ctx context.Context, model string, texts []string) (*embedResult
 		return nil, deadlineError("before_send")
 	}
 
+	// Admission counts only the texts the worker will compute.
+	if !tryAcquireAdmission(len(missIdx)) {
+		return nil, rejectCapacity()
+	}
+	defer releaseAdmission(len(missIdx))
+
 	misses := make([]string, len(missIdx))
 	for j, i := range missIdx {
 		misses[j] = texts[i]
@@ -268,16 +274,6 @@ func callWorker(ctx context.Context, texts []string) (*WorkerResponse, *apiError
 	return &worker, nil
 }
 
-// admit takes an admission slot, or writes a 503 and returns false.
-func admit(w http.ResponseWriter) bool {
-	if tryAcquireAdmission() {
-		return true
-	}
-	admissionRejectedTotal.Inc()
-	writeAPIError(w, apiError{http.StatusServiceUnavailable, "overloaded", "server is busy"})
-	return false
-}
-
 func embedHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -302,11 +298,6 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, *apiErr)
 		return
 	}
-
-	if !admit(w) {
-		return
-	}
-	defer releaseAdmission()
 
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
@@ -344,11 +335,6 @@ func inferenceHandler(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, *apiErr)
 		return
 	}
-
-	if !admit(w) {
-		return
-	}
-	defer releaseAdmission()
 
 	// v1 requests carry no deadline_ms, so they get the default.
 	ctx, cancel := context.WithTimeout(r.Context(), defaultDeadline)

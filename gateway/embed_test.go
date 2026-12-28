@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,7 +48,7 @@ func setupGateway(t *testing.T, workerURL string, cache bool) {
 	t.Helper()
 	t.Setenv("WORKER_URL", workerURL)
 	t.Setenv("CACHE_ENABLED", map[bool]string{true: "true", false: "false"}[cache])
-	t.Setenv("ADMISSION_QUEUE_SIZE", "10")
+	t.Setenv("ADMISSION_LIMIT", "10")
 	initAdmission()
 	initHTTP()
 }
@@ -202,12 +203,12 @@ func TestEmbedHandlerErrors(t *testing.T) {
 func TestEmbedHandlerOverloadedSetsRetryAfter(t *testing.T) {
 	ew := newEchoWorker(t)
 	setupGateway(t, ew.server.URL, false)
-	t.Setenv("ADMISSION_QUEUE_SIZE", "1")
+	t.Setenv("ADMISSION_LIMIT", "1")
 	initAdmission()
-	if !tryAcquireAdmission() {
+	if !tryAcquireAdmission(1) {
 		t.Fatal("could not take the only slot")
 	}
-	defer releaseAdmission()
+	defer releaseAdmission(1)
 
 	rec := postJSON(embedHandler, "/v1/embed", `{"texts":["pump"]}`)
 
@@ -216,6 +217,9 @@ func TestEmbedHandlerOverloadedSetsRetryAfter(t *testing.T) {
 	}
 	if got := decodeError(t, rec); got.Code != "overloaded" {
 		t.Errorf("code = %s, want overloaded", got.Code)
+	}
+	if got := testutil.ToFloat64(admissionRejectedByReason.WithLabelValues(lane, "capacity")); got < 1 {
+		t.Errorf("inferedge_admission_rejected_total{reason=capacity} = %v, want >= 1", got)
 	}
 }
 

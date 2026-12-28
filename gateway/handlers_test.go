@@ -55,7 +55,7 @@ func TestInferenceHandler(t *testing.T) {
 			worker, calls := fakeWorker(t, tt.workerStatus, tt.workerBody)
 			t.Setenv("WORKER_URL", worker.URL)
 			t.Setenv("CACHE_ENABLED", "false") // no Redis needed
-			t.Setenv("ADMISSION_QUEUE_SIZE", "10")
+			t.Setenv("ADMISSION_LIMIT", "10")
 			initAdmission()
 			initHTTP()
 
@@ -90,14 +90,14 @@ func TestInferenceHandlerRejectsWhenAdmissionFull(t *testing.T) {
 	worker, calls := fakeWorker(t, 200, oneEmbedding)
 	t.Setenv("WORKER_URL", worker.URL)
 	t.Setenv("CACHE_ENABLED", "false")
-	t.Setenv("ADMISSION_QUEUE_SIZE", "1")
+	t.Setenv("ADMISSION_LIMIT", "1")
 	initAdmission()
 	initHTTP()
 
-	if !tryAcquireAdmission() { // occupy the only slot
+	if !tryAcquireAdmission(1) { // occupy the only slot
 		t.Fatal("could not take the only admission slot")
 	}
-	defer releaseAdmission()
+	defer releaseAdmission(1)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/inference", strings.NewReader(`{"text":"pump"}`))
 	rec := httptest.NewRecorder()

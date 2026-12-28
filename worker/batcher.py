@@ -2,7 +2,7 @@ import asyncio
 import time
 from dataclasses import dataclass
 
-from deadline import DeadlineExceeded, expired
+from deadline import DeadlineExceeded, ewma, expired, will_miss
 
 from metrics import (
     DEADLINE_DROPPED_TOTAL,
@@ -16,6 +16,9 @@ from model import EmbeddingModel
 
 LANE = "interactive"  # one lane until M1 step 7
 
+# Weight of the newest batch in the running estimate of batch inference time.
+INFERENCE_EWMA_ALPHA = 0.2
+
 
 @dataclass
 class BatchItem:
@@ -25,9 +28,14 @@ class BatchItem:
     deadline: float | None = None  # time.monotonic() value; None = no deadline
 
 
-def drop_expired(item: BatchItem, stage: str) -> bool:
-    """Fail the item's caller if its deadline passed. True if it was dropped."""
-    if not expired(item.deadline):
+def drop_expired(item: BatchItem, stage: str, expected_seconds: float | None = None) -> bool:
+    """Fail the item's caller if its deadline passed, or (with an estimate)
+    can't be met by work taking expected_seconds. True if it was dropped."""
+    if expired(item.deadline):
+        pass
+    elif will_miss(item.deadline, expected_seconds):
+        stage = "too_late"
+    else:
         return False
     DEADLINE_DROPPED_TOTAL.labels(lane=LANE, stage=stage).inc()
     if not item.future.done():
@@ -48,6 +56,9 @@ class DynamicBatcher:
 
         self.queue: asyncio.Queue[BatchItem] = asyncio.Queue()
         self._task: asyncio.Task | None = None
+        # Running estimate of one batch's inference time, in seconds. None
+        # until the first batch, so nothing is dropped on a guess.
+        self.expected_inference_seconds: float | None = None
 
     async def start(self):
         if self._task is None:
@@ -119,8 +130,11 @@ class DynamicBatcher:
                 except TimeoutError:
                     break
 
-            # Items can expire during the batching wait; check once more.
-            batch = [item for item in batch if not drop_expired(item, "queue")]
+            # Items can expire during the batching wait, or have too little
+            # time left for a batch to finish: don't compute answers nobody
+            # will wait for (M1 Problem 12).
+            expected = self.expected_inference_seconds
+            batch = [item for item in batch if not drop_expired(item, "queue", expected)]
             if batch:
                 await self._process_batch(batch)
 
@@ -141,6 +155,10 @@ class DynamicBatcher:
             inference_seconds = time.perf_counter() - start
 
             inference_ms = inference_seconds * 1000
+
+            self.expected_inference_seconds = ewma(
+                self.expected_inference_seconds, inference_seconds, INFERENCE_EWMA_ALPHA
+            )
 
             INFERENCE_DURATION_SECONDS.observe(inference_seconds)
 

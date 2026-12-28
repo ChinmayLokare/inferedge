@@ -74,6 +74,31 @@ var (
 		[]string{"lane", "stage"},
 	)
 
+	// New in M1 step 6.
+	admissionRejectedByReason = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "inferedge_admission_rejected_total",
+			Help: "Requests rejected by admission, by lane and reason (capacity)",
+		},
+		[]string{"lane", "reason"},
+	)
+
+	inFlightTexts = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "inferedge_inflight_texts",
+			Help: "Texts admitted and not yet answered by the worker, by lane",
+		},
+		[]string{"lane"},
+	)
+
+	admissionLimit = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Name: "inferedge_admission_limit",
+			Help: "Admission limit in texts in flight, from Little's law (capacity x latency target)",
+		},
+		[]string{"lane"},
+	)
+
 	asyncJobsQueuedTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Name: "async_jobs_queued_total",
@@ -93,6 +118,9 @@ func initMetrics() {
 		cacheSkippedTotal,
 		cacheErrorsTotal,
 		deadlineDroppedTotal,
+		admissionRejectedByReason,
+		inFlightTexts,
+		admissionLimit,
 	)
 }
 

@@ -27,8 +27,9 @@ INFERENCE_QUEUE_DEPTH = Gauge(
 )
 
 # New in M1 step 5; new metrics get the inferedge_ prefix.
-# stage: "arrival" (already expired when it reached the worker) or "queue"
-# (expired while waiting for a batch). lane is "interactive" until M1 step 7.
+# stage: "arrival" (already expired when it reached the worker), "queue"
+# (expired while waiting for a batch) or "too_late" (step 6: not enough time
+# left for a batch to finish). lane is "interactive" until M1 step 7.
 DEADLINE_DROPPED_TOTAL = Counter(
     "inferedge_deadline_dropped_total",
     "Requests dropped because their deadline passed before inference",

@@ -42,3 +42,20 @@ def expired(deadline: float | None, now_mono: float | None = None) -> bool:
     if deadline is None:
         return False
     return (time.monotonic() if now_mono is None else now_mono) >= deadline
+
+
+def will_miss(
+    deadline: float | None, expected_seconds: float | None, now_mono: float | None = None
+) -> bool:
+    """True if work expected to take `expected_seconds` can't end by the deadline.
+
+    With no deadline, or no estimate yet, nothing is predicted to miss."""
+    if deadline is None or expected_seconds is None:
+        return False
+    now = time.monotonic() if now_mono is None else now_mono
+    return now + expected_seconds > deadline
+
+
+def ewma(previous: float | None, sample: float, alpha: float) -> float:
+    """Exponentially weighted moving average; the first sample starts it."""
+    return sample if previous is None else alpha * sample + (1 - alpha) * previous

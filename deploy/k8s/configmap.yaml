@@ -13,7 +13,10 @@ data:
 
   MAX_BATCH_SIZE: "16"
   MAX_WAIT_MS: "10"
-  ADMISSION_QUEUE_SIZE: "500"
+  # Admission (M1 step 6): limit = ceil(capacity x target) texts in flight.
+  # Capacity is the median of 3 sweeps (bench/reports/m1-step6-capacity-admission.md).
+  INTERACTIVE_CAPACITY_RPS: "19.9"
+  ADMISSION_LATENCY_TARGET_MS: "200"
   MAX_BODY_BYTES: "1048576"
   MAX_TEXTS: "64"
   MAX_TEXT_BYTES: "8192"

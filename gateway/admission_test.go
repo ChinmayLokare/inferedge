@@ -1,58 +1,114 @@
 package main
 
 import (
+	"sync/atomic"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-func TestInitAdmissionSize(t *testing.T) {
+func TestLittlesLaw(t *testing.T) {
 	tests := []struct {
-		name string
-		env  string
-		want int
+		rps    float64
+		target int
+		want   int64
 	}{
-		{"unset uses default", "", 500},
-		{"valid value", "3", 3},
-		{"zero falls back to default", "0", 500},
-		{"negative falls back to default", "-4", 500},
-		{"not a number falls back to default", "abc", 500},
+		{30, 200, 6},
+		{35.5, 200, 8}, // 7.1 rounds up
+		{43.5, 500, 22},
+		{1, 10, 1}, // never below 1
 	}
+	for _, tt := range tests {
+		if got := littlesLaw(tt.rps, tt.target); got != tt.want {
+			t.Errorf("littlesLaw(%v, %d) = %d, want %d", tt.rps, tt.target, got, tt.want)
+		}
+	}
+}
 
+func TestInitAdmissionLimit(t *testing.T) {
+	tests := []struct {
+		name                  string
+		rps, target, override string
+		want                  int64
+	}{
+		{"defaults: 30 RPS x 200 ms", "", "", "", 6},
+		{"measured capacity", "40", "", "", 8},
+		{"latency target", "40", "500", "", 20},
+		{"override wins", "40", "500", "3", 3},
+		{"bad capacity falls back to default", "abc", "", "", 6},
+		{"negative capacity falls back to default", "-5", "", "", 6},
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("ADMISSION_QUEUE_SIZE", tt.env)
+			t.Setenv("INTERACTIVE_CAPACITY_RPS", tt.rps)
+			t.Setenv("ADMISSION_LATENCY_TARGET_MS", tt.target)
+			t.Setenv("ADMISSION_LIMIT", tt.override)
 			initAdmission()
 
-			if got := cap(admissionSlots); got != tt.want {
-				t.Errorf("capacity = %d, want %d", got, tt.want)
+			if gate.limit != tt.want {
+				t.Errorf("limit = %d, want %d", gate.limit, tt.want)
+			}
+			if got := testutil.ToFloat64(admissionLimit.WithLabelValues(lane)); got != float64(tt.want) {
+				t.Errorf("inferedge_admission_limit = %v, want %d", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestAdmissionRejectsWhenFullAndRecovers(t *testing.T) {
-	t.Setenv("ADMISSION_QUEUE_SIZE", "2")
-	initAdmission()
+func TestAdmissionCountsTexts(t *testing.T) {
+	g := &admissionGate{limit: 4}
 
 	steps := []struct {
 		action string
+		n      int64
 		want   bool
 	}{
-		{"acquire", true},
-		{"acquire", true},
-		{"acquire", false}, // full: rejected immediately, no waiting
-		{"release", true},
-		{"acquire", true}, // a freed slot can be reused
-		{"acquire", false},
+		{"acquire", 3, true},
+		{"acquire", 2, false}, // 3 + 2 > 4: rejected at once, no waiting
+		{"acquire", 1, true},  // exactly at the limit
+		{"acquire", 1, false},
+		{"release", 3, true},
+		{"acquire", 2, true}, // freed room is reused
+		{"release", 3, true},
+		{"acquire", 9, true}, // larger than the limit, but nothing in flight
+		{"acquire", 1, false},
+		{"release", 9, true},
 	}
-
 	for i, step := range steps {
 		switch step.action {
 		case "acquire":
-			if got := tryAcquireAdmission(); got != step.want {
-				t.Fatalf("step %d: tryAcquireAdmission() = %v, want %v", i, got, step.want)
+			if got := g.tryAcquire(step.n); got != step.want {
+				t.Fatalf("step %d: tryAcquire(%d) = %v, want %v (in flight %d)", i, step.n, got, step.want, g.inFlight.Load())
 			}
 		case "release":
-			releaseAdmission()
+			g.release(step.n)
 		}
+	}
+	if g.inFlight.Load() != 0 {
+		t.Errorf("in flight = %d after releasing everything, want 0", g.inFlight.Load())
+	}
+}
+
+func TestAdmissionIsSafeUnderConcurrency(t *testing.T) {
+	g := &admissionGate{limit: 5}
+	done := make(chan bool)
+	var violations atomic.Int64
+	for range 200 {
+		go func() {
+			ok := g.tryAcquire(1)
+			if ok {
+				if g.inFlight.Load() > 5 {
+					violations.Add(1)
+				}
+				g.release(1)
+			}
+			done <- ok
+		}()
+	}
+	for range 200 {
+		<-done
+	}
+	if violations.Load() != 0 || g.inFlight.Load() != 0 {
+		t.Errorf("%d times over the limit of 5; %d left in flight at the end", violations.Load(), g.inFlight.Load())
 	}
 }

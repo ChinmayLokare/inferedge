@@ -50,7 +50,7 @@ func TestCacheMissThenHitRedis(t *testing.T) {
 	worker, calls := fakeWorker(t, 200, oneEmbedding)
 	t.Setenv("WORKER_URL", worker.URL)
 	t.Setenv("CACHE_ENABLED", "true")
-	t.Setenv("ADMISSION_QUEUE_SIZE", "10")
+	t.Setenv("ADMISSION_LIMIT", "10")
 	initAdmission()
 	initHTTP()
 	currentModel.Store(nil)
@@ -200,5 +200,37 @@ func TestEmbedMixedHitsAndMissesRedis(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
 	if len(ew.requests) != calls || resp.Timing != (Timing{}) || resp.Model != (ModelRef{"test-model", "v1"}) {
 		t.Errorf("all-hit call: worker calls %d->%d, timing %+v, model %+v", calls, len(ew.requests), resp.Timing, resp.Model)
+	}
+}
+
+func TestCacheHitsBypassFullAdmissionRedis(t *testing.T) {
+	requireRedis(t)
+	ctx := context.Background()
+	ew := newEchoWorker(t)
+	setupGateway(t, ew.server.URL, true)
+	t.Setenv("ADMISSION_LIMIT", "1")
+	initAdmission()
+	currentModel.Store(nil)
+	t.Cleanup(func() { currentModel.Store(nil) })
+
+	text := "pump pressure " + newRequestID()
+	key, _ := cacheKey(testModel, text)
+	t.Cleanup(func() { redisClient.Del(ctx, key) })
+	if rec := postJSON(embedHandler, "/v1/embed", `{"texts":["`+text+`"]}`); rec.Code != http.StatusOK {
+		t.Fatalf("warm-up call: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if !tryAcquireAdmission(1) { // admission is now full
+		t.Fatal("could not fill admission")
+	}
+	defer releaseAdmission(1)
+
+	hit := postJSON(embedHandler, "/v1/embed", `{"texts":["`+text+`"]}`)
+	if hit.Code != http.StatusOK {
+		t.Errorf("all-hit request while full: %d %s, want 200", hit.Code, hit.Body.String())
+	}
+	miss := postJSON(embedHandler, "/v1/embed", `{"texts":["something new `+newRequestID()+`"]}`)
+	if miss.Code != http.StatusServiceUnavailable || decodeError(t, miss).Code != "overloaded" {
+		t.Errorf("miss while full: %d %s, want 503 overloaded", miss.Code, miss.Body.String())
 	}
 }

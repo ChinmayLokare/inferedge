@@ -1,7 +1,7 @@
 """Deadline parsing and expiry, with fixed made-up clocks."""
 
 import pytest
-from deadline import expired, parse_deadline
+from deadline import ewma, expired, parse_deadline, will_miss
 
 
 def test_absent_header_means_no_deadline():
@@ -30,3 +30,21 @@ def test_bad_header_raises(bad):
 )
 def test_expired(deadline, now, want):
     assert expired(deadline, now_mono=now) is want
+
+
+@pytest.mark.parametrize(
+    ("deadline", "expected", "now", "want"),
+    [
+        (None, 0.5, 0.0, False),  # no deadline
+        (10.0, None, 9.99, False),  # no estimate yet
+        (10.0, 0.2, 9.7, False),  # ends at 9.9, in time
+        (10.0, 0.2, 9.85, True),  # ends at 10.05, too late
+    ],
+)
+def test_will_miss(deadline, expected, now, want):
+    assert will_miss(deadline, expected, now_mono=now) is want
+
+
+def test_ewma():
+    assert ewma(None, 0.3, 0.2) == 0.3
+    assert ewma(0.3, 0.8, 0.2) == pytest.approx(0.4)

@@ -93,7 +93,7 @@ v1 is documented in [InferEdge_High_Level_Design.md](InferEdge_High_Level_Design
 | Gap                                                           | Where                  | Effect                                                                         |
 | --------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------- |
 | Admission allows 500 concurrent requests with no deadline     | `gateway/admission.go` | Overload becomes 6 to 9 s queues                                               |
-| New `http.Client` per request                                 | `gateway/handlers.go`  | No connection reuse to the worker                                              |
+| New `http.Client` per request on Go's default transport       | `gateway/handlers.go`  | Only 2 idle connections kept per host, so under load most requests open a new connection. **Fixed in M1 step 1**; batching at 50 RPS went from 18.3 to 38.2 RPS achieved (bench/reports/m1-step1-hygiene.md) |
 | Async jobs call `model.encode` directly                       | `worker/jobs.py`       | Jobs bypass the batcher and compete with live traffic for CPU                  |
 | `BLPOP` queue with no acknowledgement                         | `worker/jobs.py`       | A worker crash loses the job, which shows `running` until its key expires      |
 | No request body size limit                                    | Gateway handlers       | One large request can exhaust memory                                           |

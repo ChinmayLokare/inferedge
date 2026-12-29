@@ -121,6 +121,8 @@ func initMetrics() {
 		admissionRejectedByReason,
 		inFlightTexts,
 		admissionLimit,
+		requestDuration,
+		requestsTotal,
 	)
 }
 

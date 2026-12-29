@@ -8,7 +8,7 @@ import fakeredis
 import pytest
 
 from batcher import BULK
-from jobs import DEAD_STREAM, GROUP, STREAM, JobProcessor, job_key
+from jobs import DEAD_STREAM, GROUP, STREAM, JobProcessor, job_key, seconds_since
 from tests.conftest import FakeModel
 
 
@@ -143,3 +143,13 @@ async def test_jobs_go_through_the_batcher_in_the_bulk_lane(server):
     assert model.batches == []  # nothing bypassed the batcher
     result = json.loads((await p.redis.hgetall(job_key("job6")))["result"])
     assert result["embeddings"] == [[4.0], [3.0]]
+
+
+def test_seconds_since():
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 29, 12, 0, 30, tzinfo=UTC)
+    assert seconds_since("2026-12-29T12:00:00Z", now) == 30
+    assert seconds_since("2026-12-29T12:00:00+00:00", now) == 30
+    assert seconds_since(None, now) is None
+    assert seconds_since("yesterday", now) is None

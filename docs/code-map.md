@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-29 (M1 step 9, branch `m1-tracing`).
+Last checked against the code: 2026-12-29 (M1 step 10, branch `m1-slos`).
 
 ## 1. Services and their dependencies
 
@@ -41,6 +41,7 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS`) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
 | [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
+| [slo.go](../gateway/slo.go) | `observe` (wraps the writer; `done` records duration and count), `outcomeOf` | `observedWriter` (status; `writeAPIError` sets the error code), `requestDuration`, `requestsTotal` |
 | [tracing.go](../gateway/tracing.go) | `initTracing` (OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO`), `traced` (otelhttp server span per route), `tracedTransport` (client span + `traceparent`), `requestIDFrom` (trace ID as `request_id`), `annotate` | |
 | [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline(lane, ms)`, `deadlineError(lane, stage)` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `bulkDefaultDeadline` (`BULK_DEFAULT_DEADLINE_MS`, 30000), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`) |
 | [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` |
@@ -224,6 +225,9 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | gateway | `inferedge_admission_rejected_total` | counter | `lane`, `reason` (`capacity`) |
 | gateway | `inferedge_inflight_texts`, `inferedge_admission_limit` | gauge | `lane` |
 | gateway | `async_jobs_queued_total` | counter | none |
+| gateway | `inferedge_request_duration_seconds` | histogram (0.01 to 30 s, incl. 0.2) | `lane`, `outcome` (`ok`, `rejected`, `deadline`, `invalid`, `error`) |
+| gateway | `inferedge_requests_total` | counter | `lane`, `outcome`, `code_class` |
+| worker | `inferedge_job_duration_seconds` | histogram (1 to 1800 s; dead jobs as +Inf) | none |
 | worker | `inferedge_jobs_pending` | gauge | none |
 | worker | `inferedge_jobs_completed_total`, `inferedge_jobs_dead_total` | counter | none |
 | worker | `inference_requests_total` | counter | none |
@@ -275,3 +279,7 @@ Update this file **in the same change** whenever you:
 - [ ] change a data layout (Redis keys or streams, metrics, Kubernetes objects, RBAC)
 
 **A change is not done until this map matches the code.**
+
+### SLO rules ([prometheus/rules/](../prometheus/rules/))
+
+`gen_slo_rules.py` holds the SLO table and writes `slo.yml` (12 recording rules `slo:<sli>:error_ratio_rate{5m,30m,1h,6h}` and 6 burn-rate alerts) and `deploy/k8s/prometheus-rules.yaml` (the same rules as a ConfigMap). `slo_test.yml` is the promtool test (`make test-rules`, also in CI). Prometheus loads `/etc/prometheus/rules/slo.yml` in both compose (bind mount) and Kubernetes (ConfigMap volume).

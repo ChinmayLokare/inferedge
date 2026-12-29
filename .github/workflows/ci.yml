@@ -56,3 +56,5 @@ jobs:
         run: .venv/bin/python -m pyright
       - name: pytest
         run: .venv/bin/python -m pytest
+      - name: SLO rules (promtool)
+        run: make test-rules

@@ -332,6 +332,8 @@ inferedge_cache_bytes
 
 These alerts are what start Autopilot.
 
+**Built in M1 step 10:** SLIs `inferedge_request_duration_seconds{lane, outcome}` (with a 0.2 s bucket) and `inferedge_requests_total{lane, outcome, code_class}` in the gateway, `inferedge_job_duration_seconds` in the worker (dead jobs count as +Inf). Rules are generated from one table (`prometheus/rules/gen_slo_rules.py`) into `slo.yml` and a Kubernetes ConfigMap, and tested with promtool on made-up series (`make test-rules`, CI). Fast alerts wait 2 minutes and are `severity: page`; slow alerts wait 15 minutes and are `severity: ticket`. No Alertmanager yet; Autopilot (M4) reads `ALERTS`.
+
 ### 7.11 Security
 
 - **API keys:** stored as hashes, mapped to a tenant.

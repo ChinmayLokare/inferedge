@@ -281,6 +281,9 @@ func callWorker(ctx context.Context, lane string, texts []string) (*WorkerRespon
 }
 
 func embedHandler(w http.ResponseWriter, r *http.Request) {
+	obs, w := observe(w, laneInteractive)
+	defer obs.done()
+
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -299,6 +302,9 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 	lane, laneErr := resolveLane(request.Lane)
 	if apiErr == nil {
 		apiErr = laneErr
+	}
+	if laneErr == nil {
+		obs.lane = lane
 	}
 	budget, deadlineErr := resolveDeadline(lane, request.DeadlineMS)
 	if apiErr == nil {
@@ -329,6 +335,9 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 
 // inferenceHandler is the v1 endpoint: one text, v1 response shape.
 func inferenceHandler(w http.ResponseWriter, r *http.Request) {
+	obs, w := observe(w, laneInteractive)
+	defer obs.done()
+
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return

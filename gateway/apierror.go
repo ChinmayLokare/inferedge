@@ -38,6 +38,9 @@ var codeForStatus = map[int]string{
 }
 
 func writeAPIError(w http.ResponseWriter, e apiError) {
+	if o, ok := w.(*observedWriter); ok {
+		o.code = e.Code // for the SLI metrics (slo.go)
+	}
 	if e.Status == http.StatusServiceUnavailable {
 		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds))
 	}

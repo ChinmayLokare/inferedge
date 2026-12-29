@@ -71,3 +71,11 @@ JOBS_DEAD_TOTAL = Counter(
     "inferedge_jobs_dead_total",
     "Jobs moved to jobs:dead after max attempts or a missing payload",
 )
+
+# New in M1 step 10: the job-completion SLI (completed within 300 s of
+# submission). Dead jobs are observed as +Inf, so they always count as bad.
+JOB_DURATION_SECONDS = Histogram(
+    "inferedge_job_duration_seconds",
+    "Time from job submission to completion (dead jobs as +Inf)",
+    buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800),
+)

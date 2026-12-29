@@ -10,7 +10,7 @@ endif
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev model parity up down images deploy lint fmt typecheck test test-go test-py check bench
+.PHONY: help dev model parity up down images deploy lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -64,6 +64,10 @@ test-go: ## Go tests (Redis tests skip if Redis isn't on localhost:6379)
 
 test-py: ## Python tests
 	$(PY) -m pytest
+
+test-rules: ## promtool tests for the SLO rules (needs Docker)
+	docker run --rm -v "$(CURDIR)/prometheus/rules:/rules:ro" --entrypoint promtool prom/prometheus:v3.17.0 check rules /rules/slo.yml
+	docker run --rm -v "$(CURDIR)/prometheus/rules:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules slo_test.yml
 
 test: test-go test-py ## All tests
 

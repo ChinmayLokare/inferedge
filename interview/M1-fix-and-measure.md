@@ -120,3 +120,7 @@
 - **Cause:** creating, recording and exporting spans takes CPU, and the gateway has 0.5 CPU and the worker 1.5.
 - **Fix:** the default `TRACE_SAMPLE_RATIO` is 0.1. Trace context still flows on every request, so any sampled request shows the full path. The M1 gate measures what remains.
 - **Lesson:** observability has a cost, and it has to be measured like any other change.
+
+### Result: SLO rules tested before they ever fire 🚨
+- **What:** 12 recording rules and 6 multiwindow burn-rate alerts for the three SLOs, generated from one table and tested with promtool on made-up series: a latency SLO burning at 100x fires the fast alert; a healthy series fires nothing; 10% 5xx fires the availability alert; 10% slow jobs fires the slow alert but not the fast one.
+- **Checked by breaking it:** raising the fast latency threshold from 14.4x to 200x made its test fail. On the compose stack, Prometheus loaded both rule groups and the new SLI metrics appeared.

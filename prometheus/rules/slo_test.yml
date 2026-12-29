@@ -1,0 +1,95 @@
+# promtool unit tests for slo.yml, with made-up series (one sample per minute).
+# Run: make test-rules
+rule_files:
+  - slo.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Every admitted interactive request takes longer than 200 ms: the latency
+  # SLO burns at 100x its budget, so the fast alert fires.
+  - interval: 1m
+    input_series:
+      - series: 'inferedge_request_duration_seconds_bucket{lane="interactive",outcome="ok",le="0.2"}'
+        values: '0x100'
+      - series: 'inferedge_request_duration_seconds_count{lane="interactive",outcome="ok"}'
+        values: '0+600x100'
+    promql_expr_test:
+      - expr: slo:interactive_latency:error_ratio_rate5m
+        eval_time: 30m
+        exp_samples:
+          - labels: 'slo:interactive_latency:error_ratio_rate5m'
+            value: 1
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: InteractiveLatencyBurnRateFast
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: interactive_latency
+            exp_annotations:
+              summary: "interactive_latency burning error budget 14.4x too fast (1h and 5m windows)"
+              description: "SLO 99.0% of admitted interactive requests answered in under 200 ms. Error ratio over 1h is 100%."
+
+  # Healthy: every admitted request is under 200 ms. No latency alert.
+  - interval: 1m
+    input_series:
+      - series: 'inferedge_request_duration_seconds_bucket{lane="interactive",outcome="ok",le="0.2"}'
+        values: '0+600x100'
+      - series: 'inferedge_request_duration_seconds_count{lane="interactive",outcome="ok"}'
+        values: '0+600x100'
+    promql_expr_test:
+      - expr: slo:interactive_latency:error_ratio_rate1h
+        eval_time: 70m
+        exp_samples:
+          - labels: 'slo:interactive_latency:error_ratio_rate1h'
+            value: 0
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: InteractiveLatencyBurnRateFast
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: InteractiveLatencyBurnRateSlow
+        exp_alerts: []
+
+  # 10% of interactive requests get a 5xx: 20x the 0.5% budget, above 14.4x.
+  - interval: 1m
+    input_series:
+      - series: 'inferedge_requests_total{lane="interactive",code_class="2xx"}'
+        values: '0+540x100'
+      - series: 'inferedge_requests_total{lane="interactive",code_class="5xx"}'
+        values: '0+60x100'
+      - series: 'inferedge_requests_total{lane="bulk",code_class="5xx"}'
+        values: '0+600x100'
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: InteractiveAvailabilityBurnRateFast
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: interactive_availability
+            exp_annotations:
+              summary: "interactive_availability burning error budget 14.4x too fast (1h and 5m windows)"
+              description: "SLO 99.5% of interactive requests not answered with a 5xx (rejections count). Error ratio over 1h is 10%."
+
+  # 10% of jobs take over 5 minutes: 10x the 1% budget. That is above the
+  # slow threshold (6x) but below the fast one (14.4x).
+  - interval: 1m
+    input_series:
+      - series: 'inferedge_job_duration_seconds_bucket{le="300"}'
+        values: '0+54x500'
+      - series: 'inferedge_job_duration_seconds_count'
+        values: '0+60x500'
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: JobCompletionBurnRateFast
+        exp_alerts: []
+      - eval_time: 420m
+        alertname: JobCompletionBurnRateSlow
+        exp_alerts:
+          - exp_labels:
+              severity: ticket
+              slo: job_completion
+            exp_annotations:
+              summary: "job_completion burning error budget 6x too fast (6h and 30m windows)"
+              description: "SLO 99.0% of jobs completed within 5 minutes of submission. Error ratio over 6h is 10%."

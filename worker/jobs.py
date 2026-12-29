@@ -34,7 +34,7 @@ import redis.asyncio as redis
 from redis.exceptions import ResponseError
 
 from batcher import BULK
-from metrics import JOBS_COMPLETED_TOTAL, JOBS_DEAD_TOTAL, JOBS_PENDING
+from metrics import JOB_DURATION_SECONDS, JOBS_COMPLETED_TOTAL, JOBS_DEAD_TOTAL, JOBS_PENDING
 
 STREAM = "jobs:stream"
 DEAD_STREAM = "jobs:dead"
@@ -51,6 +51,17 @@ def job_key(job_id: str) -> str:
 
 def now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def seconds_since(created_at: str | None, now: datetime | None = None) -> float | None:
+    """Seconds since an RFC 3339 timestamp; None if missing or unreadable."""
+    if not created_at:
+        return None
+    try:
+        created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return ((now or datetime.now(UTC)) - created).total_seconds()
 
 
 class JobProcessor:
@@ -217,6 +228,9 @@ class JobProcessor:
         await self.redis.expire(key, JOB_TTL_SECONDS)
         await self.redis.xack(STREAM, GROUP, message_id)
         JOBS_COMPLETED_TOTAL.inc()
+        took = seconds_since(await self.redis.hget(key, "created_at"))
+        if took is not None:
+            JOB_DURATION_SECONDS.observe(took)
         return "completed"
 
     async def _bury(self, message_id: str, job_id: str, error: str) -> str:
@@ -226,6 +240,7 @@ class JobProcessor:
         await self.redis.xadd(DEAD_STREAM, {"job_id": job_id, "error": error})
         await self.redis.xack(STREAM, GROUP, message_id)
         JOBS_DEAD_TOTAL.inc()
+        JOB_DURATION_SECONDS.observe(float("inf"))  # never completed: always bad
         print(f"Job {job_id} is dead: {error}", flush=True)
         return "dead"
 

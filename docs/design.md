@@ -198,6 +198,8 @@ The worker keeps two queues, `interactive` and `bulk`.
 - **Bulk doesn't starve.** At least one batch in every N (config, default 4) may be filled from bulk when both lanes are busy.
 - **The lanes never share a batch,** so a bulk batch can't delay an interactive deadline.
 
+**Built in M1 step 7:** `lane` on `/v1/embed` (`interactive` default, `bulk`); per-lane default deadline (500 ms, 30 s) and admission limit (interactive from Little's law, bulk 64 texts); N = 4. While a bulk batch is filling, an interactive arrival ends the wait at once. The v1 `/v1/inference` alias is always interactive. Jobs move to the bulk lane in step 8.
+
 ### 7.4 Adaptive batching
 
 The batcher replaces the fixed 10 ms window with a wait computed per batch. After the first item arrives:

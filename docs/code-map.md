@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-28 (M1 step 6, branch `m1-capacity-admission`).
+Last checked against the code: 2026-12-29 (M1 step 7, branch `m1-lanes`).
 
 ## 1. Services and their dependencies
 
@@ -30,15 +30,16 @@ flowchart LR
 
 ## 2. Modules and their public pieces
 
-There are no Go interfaces and no Python Protocols yet. Both services use package-level globals (`redisClient`, `gate` in Go; `model`, `batcher`, `job_processor` in Python).
+There are no Go interfaces and no Python Protocols yet. Both services use package-level globals (`redisClient`, `gates` in Go; `model`, `batcher`, `job_processor` in Python).
 
 ### gateway/ (Go, package `main`)
 
 | File | Functions | Types and globals |
 |---|---|---|
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
-| [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(n)`, `releaseAdmission(n)`, `rejectCapacity`, `writeJSON` | `admissionGate` (`limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gate`; limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS`), or `ADMISSION_LIMIT` |
-| [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline`, `deadlineError` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`), `lane` (`interactive` until step 7) |
+| [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS`) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
+| [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
+| [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline(lane, ms)`, `deadlineError(lane, stage)` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `bulkDefaultDeadline` (`BULK_DEFAULT_DEADLINE_MS`, 30000), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`) |
 | [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` |
 | [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
 | [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
@@ -101,7 +102,7 @@ classDiagram
 | [deadline.py](../worker/deadline.py) | `parse_deadline` (header to a `time.monotonic()` deadline), `expired`, `will_miss`, `ewma`, `DeadlineExceeded`; no framework imports |
 | [model.py](../worker/model.py) | `EmbeddingModel` (loads the registry entry `MODEL_NAME`, verifies checksums, loads tokenizer from a local folder), `REGISTRY_PATH`, `MODEL_NAME` |
 | [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
-| [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline)`; expired items are dropped on arrival, when taken from the queue, and once more before inference, together with items that can't finish within `expected_inference_seconds`, an EWMA of batch times), `BatchItem` (with `deadline`), `drop_expired`, `LANE` |
+| [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline, lane)`; one deque per lane; `pick_lane` chooses interactive first and bulk every `BULK_EVERY_N`-th batch when both wait; lanes never share a batch, and an interactive arrival ends a filling bulk batch; expired items are dropped on arrival, when taken from a queue, and once more before inference, together with items that can't finish within `expected_inference_seconds` while other work waits), `BatchItem` (with `deadline`, `lane`), `drop_expired`, `pick_lane`, `INTERACTIVE`, `BULK` |
 | [jobs.py](../worker/jobs.py) | `JobProcessor` |
 | [metrics.py](../worker/metrics.py) | Prometheus metric objects (section 4) |
 | [tests/](../worker/tests/) | `conftest.FakeModel`; tests for the batcher, HTTP endpoints and jobs |
@@ -132,7 +133,7 @@ sequenceDiagram
     participant B as DynamicBatcher
     participant M as EmbeddingModel
 
-    C->>G: {"texts": [...], "model"?}
+    C->>G: {"texts": [...], "model"?, "lane"?, "deadline_ms"?}
     G->>G: decode (body over MAX_BODY_BYTES = 400 body_too_large)
     G->>G: resolveModel (400 unknown_model), validateTexts (trim; 1 to 64 items,<br/>none blank, each at most 8 KiB; 400 invalid_input / text_too_large)
     loop each text, one model snapshot per request
@@ -143,9 +144,9 @@ sequenceDiagram
     else some misses
         G->>G: less than MIN_FORWARD_MS left? 503 deadline_exceeded
         G->>G: tryAcquireAdmission(misses): over the limit? 503 overloaded + Retry-After
-        G->>W: POST /infer {"texts": [misses only]}, X-Deadline-Unix-Ms (context ends at the deadline)
+        G->>W: POST /infer {"texts": [misses only], "lane"}, X-Deadline-Unix-Ms (context ends at the deadline)
         alt BATCHING_ENABLED
-            W->>B: infer(text) per text, waits on Futures
+            W->>B: infer(text, deadline, lane) per text; lane queue; waits on Futures
             B->>M: encode(batch) once 16 items or 10 ms
         else
             W->>M: encode(texts) in a thread
@@ -218,6 +219,9 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | worker | `inference_batch_wait_seconds` | histogram | none |
 | worker | `inference_queue_depth` | gauge | none |
 | worker | `inferedge_deadline_dropped_total` | counter | `lane`, `stage` (`arrival`, `queue`, `too_late`) |
+| worker | `inferedge_queue_depth` | gauge | `lane` |
+| worker | `inferedge_queue_wait_seconds` | histogram | `lane`, `model` |
+| worker | `inferedge_batch_size` | histogram (1 to 64) | `model`, `lane` |
 
 ### Kubernetes (Docker Desktop, [deploy/k8s/](../deploy/k8s/))
 
@@ -243,6 +247,10 @@ flowchart TB
 
 - **RBAC:** none defined. All pods use the namespace's `default` ServiceAccount. Per-role ServiceAccounts arrive with the MCP servers in M3.
 - **Changed at runtime by:** `bench/benchmark.py`, which patches `BATCHING_ENABLED` in `inferedge-config`, restarts the worker, and restores `true` at the end.
+
+### Docker Compose ([docker-compose.yml](../docker-compose.yml))
+
+The same four services (gateway, worker, Redis, Prometheus) without Kubernetes or ingress. Images are `inferedge-gateway:${IMAGE_TAG}` and `inferedge-worker:${IMAGE_TAG}` (default `local`), with the same CPU and memory limits as the manifests. Since M1 step 7, benchmarks run here (`BENCH_PLATFORM=compose`, [bench/ab_compose.sh](../bench/ab_compose.sh)): the laptop has 7.9 GB, and the Kubernetes control plane left it paging (M1 Problem 15).
 
 ## Keep this map current
 

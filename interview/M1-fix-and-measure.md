@@ -87,3 +87,10 @@
 - **Fix:** skip "too late" work only when other requests are waiting, because skipping exists to make room for them. With an empty queue the batch runs, costs nothing else, and corrects the estimate. The worker also warms the model up at startup, so cold-start time never enters the estimate.
 - **Result:** a regression test sets the estimate to 10 s and checks that a 500 ms request still succeeds and the estimate falls; it fails on the old rule.
 - **Lesson:** any estimate that decides whether work runs must still be fed when it's wrong, or one bad sample can switch the system off.
+
+### Problem 15: Kubernetes itself didn't fit in memory 🐳
+- **Symptom:** from step 5 on, the laptop (7.9 GB) had 20 to 150 MB free with Kubernetes running, paging up to 55,000 pages/s. Sweeps were noisy (Problem 13) and `make check` took over 10 minutes.
+- **Cause:** Docker Desktop's WSL 2 VM may use half the RAM by default (3.9 GB), and the Kubernetes control plane and ingress controller ran inside it next to the four InferEdge containers, which together use about 260 MB.
+- **Fix:** benchmarks run on Docker Compose with the same images and the same CPU and memory limits as the manifests (`BENCH_PLATFORM=compose`, [bench/ab_compose.sh](../bench/ab_compose.sh)). Kubernetes is switched off in Docker Desktop while benchmarking, and `%USERPROFILE%\.wslconfig` caps the VM at 3 GB and returns unused memory to Windows. Every comparison is still A/B on the same platform at the same time.
+- **Result:** the VM went from about 3.8 GB to about 1.1 GB, and free host memory at the start of runs from about 100 MB to about 700 MB, with paging near zero when idle.
+- **Trade-off:** compose has no ingress and no kube-proxy, so absolute numbers aren't comparable with the Kubernetes baseline. The M1 gate re-runs v1's images on compose next to the final build instead of reusing `baseline-v1.md`.

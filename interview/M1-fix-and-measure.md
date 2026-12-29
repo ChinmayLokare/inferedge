@@ -110,3 +110,13 @@
 ### Result: the job kill test passed 10 out of 10 💪
 - **What:** kill the worker while a job is running, start it again, and check that every job still completes ([bench/reports/m1-step8-jobs.md](../bench/reports/m1-step8-jobs.md)).
 - **Result:** 10 of 10 passed; in each, exactly one job needed a second attempt, and all 8 finished 6.7 to 12.9 s after the kill (5 s reclaim time).
+
+### Result: one trace across both services for the running example 🔍
+- **What:** `POST /v1/embed` with "Pump pressure dropped below threshold" on Docker Compose with Jaeger, 2026-12-29. The response's `request_id` (`9cbed32035e07f5d76e9f17e47162a9d`) is the trace ID, and `GET /api/traces/<id>` on Jaeger returned the trace.
+- **Spans:** gateway `POST /v1/embed` 61.1 ms (1 text, 1 cache miss) → gateway client call 47.0 ms → worker `POST /infer` 35.7 ms → worker `embed` 22.6 ms (batch of 1, queue wait 14.4 ms, inference 6.8 ms). Jaeger used about 20 MB.
+
+### Problem 18: Tracing every request cost 10 to 20% under overload 🐢
+- **Symptom:** with every request traced, the alternating runs against step 8 showed fewer successful requests under overload (50 RPS without batching: 26.7 [24.1 to 29.6] → 21.4 [20.3 to 23.5] per second; 100 RPS with batching: 31.8 → 27.3) and higher latency (cache workload p95 69 → 92 ms), all with ranges that don't overlap ([bench/reports/m1-step9-tracing.md](../bench/reports/m1-step9-tracing.md)).
+- **Cause:** creating, recording and exporting spans takes CPU, and the gateway has 0.5 CPU and the worker 1.5.
+- **Fix:** the default `TRACE_SAMPLE_RATIO` is 0.1. Trace context still flows on every request, so any sampled request shows the full path. The M1 gate measures what remains.
+- **Lesson:** observability has a cost, and it has to be measured like any other change.

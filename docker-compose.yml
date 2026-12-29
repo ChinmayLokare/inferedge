@@ -28,7 +28,7 @@ services:
       JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-3}
       # Tracing (M1 step 9); empty endpoint turns it off.
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://jaeger:4318}
-      TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-1.0}
+      TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-0.1}
       BATCHING_ENABLED: ${BATCHING_ENABLED:-true}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     depends_on:
@@ -63,7 +63,7 @@ services:
       MIN_FORWARD_MS: ${MIN_FORWARD_MS:-10}
       WORKER_MAX_IDLE_CONNS: ${WORKER_MAX_IDLE_CONNS:-256}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://jaeger:4318}
-      TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-1.0}
+      TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-0.1}
     depends_on:
       - worker
       - redis

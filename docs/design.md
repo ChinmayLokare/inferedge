@@ -304,6 +304,8 @@ How each model is measured:
 - Trace context passes from gateway to worker over gRPC metadata.
 - `request_id` is the trace ID.
 
+**Built in M1 step 9:** OpenTelemetry in both services, exported over OTLP/HTTP to Jaeger 2.23 all-in-one (compose and `deploy/k8s/jaeger.yaml`). Until gRPC (M2) the context travels in the W3C `traceparent` HTTP header. Tracing is on only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO` defaults to 0.1, because tracing every request cost 10 to 20% under overload (M1 Problem 18). Spans: gateway route and worker call, worker `/infer` and `embed` (batch size, queue wait, inference time).
+
 New metrics (in addition to v1's):
 
 ```text

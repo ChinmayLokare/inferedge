@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-29 (M1 step 8, branch `m1-streams-jobs`).
+Last checked against the code: 2026-12-29 (M1 step 9, branch `m1-tracing`).
 
 ## 1. Services and their dependencies
 
@@ -10,9 +10,11 @@ Last checked against the code: 2026-12-29 (M1 step 8, branch `m1-streams-jobs`).
 flowchart LR
     client["Client / bench/benchmark.py"] -->|HTTP| ingress["NGINX Ingress<br/>inferedge.local"]
     ingress --> gw["gateway (Go)<br/>:8080"]
-    gw -->|"POST /infer (JSON)"| wk["worker (Python, FastAPI)<br/>:8000"]
+    gw -->|"POST /infer (JSON, traceparent)"| wk["worker (Python, FastAPI)<br/>:8000"]
     gw -->|"cache:*, job:*, XADD jobs:stream"| redis[("Redis 7.4")]
     wk -->|"XREADGROUP / XAUTOCLAIM jobs:stream, XACK, job:*"| redis
+    gw -->|"OTLP/HTTP traces"| jaeger["Jaeger 2.23 all-in-one<br/>UI :16686"]
+    wk -->|"OTLP/HTTP traces"| jaeger
     prom["Prometheus 3.17"] -->|scrape /metrics| gw
     prom -->|scrape /metrics| wk
     wk --> onnx["minilm.onnx + tokenizer<br/>(baked into the image by make model)"]
@@ -39,10 +41,11 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS`) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
 | [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
+| [tracing.go](../gateway/tracing.go) | `initTracing` (OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO`), `traced` (otelhttp server span per route), `tracedTransport` (client span + `traceparent`), `requestIDFrom` (trace ID as `request_id`), `annotate` | |
 | [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline(lane, ms)`, `deadlineError(lane, stage)` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `bulkDefaultDeadline` (`BULK_DEFAULT_DEADLINE_MS`, 30000), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`) |
 | [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` |
 | [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
-| [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
+| [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections, traced transport), `workerTransport` (the pool), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
 | [handlers.go](../gateway/handlers.go) | `embedHandler`, `inferenceHandler` (v1 alias), `embedTexts` (shared core), `validateTexts`, `resolveModel`, `callWorker`, `admit` | `EmbedRequest`, `EmbedResponse`, `ModelRef`, `Timing`, `InferenceRequest`, `InferenceResponse`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `embedResult`; limits `maxTexts` (`MAX_TEXTS`, 64), `maxTextBytes` (`MAX_TEXT_BYTES`, 8 KiB), `defaultModel` (`DEFAULT_MODEL`) |
 | [jobs.go](../gateway/jobs.go) | `createJobHandler` (one MULTI: payload, hash, XADD), `getJobHandler`, `withV1Embedding`, `newRequestID`, `jobKey` | `JobRequest` (`texts` or v1 `text`, `model`), `JobCreateResponse`, `JobStatusResponse` (`status`, `attempts`, `result`, `error`), `jobStream` |
 | [metrics.go](../gateway/metrics.go) | `initMetrics`, `metricsMiddleware`, `metricsHandler` | `statusRecorder`, metric vars (section 4) |
@@ -99,6 +102,7 @@ classDiagram
 | File | What it holds |
 |---|---|
 | [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
+| [tracing.py](../worker/tracing.py) | `init_tracing` (FastAPI instrumentation when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), `span` (child span; no-op when off) |
 | [deadline.py](../worker/deadline.py) | `parse_deadline` (header to a `time.monotonic()` deadline), `expired`, `will_miss`, `ewma`, `DeadlineExceeded`; no framework imports |
 | [model.py](../worker/model.py) | `EmbeddingModel` (loads the registry entry `MODEL_NAME`, verifies checksums, loads tokenizer from a local folder), `REGISTRY_PATH`, `MODEL_NAME` |
 | [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
@@ -259,7 +263,7 @@ flowchart TB
 
 ### Docker Compose ([docker-compose.yml](../docker-compose.yml))
 
-The same four services (gateway, worker, Redis, Prometheus) without Kubernetes or ingress. Images are `inferedge-gateway:${IMAGE_TAG}` and `inferedge-worker:${IMAGE_TAG}` (default `local`), with the same CPU and memory limits as the manifests. Since M1 step 7, benchmarks run here (`BENCH_PLATFORM=compose`, [bench/ab_compose.sh](../bench/ab_compose.sh)): the laptop has 7.9 GB, and the Kubernetes control plane left it paging (M1 Problem 15).
+The same services (gateway, worker, Redis, Prometheus, and since step 9 Jaeger) without Kubernetes or ingress. Images are `inferedge-gateway:${IMAGE_TAG}` and `inferedge-worker:${IMAGE_TAG}` (default `local`), with the same CPU and memory limits as the manifests. Since M1 step 7, benchmarks run here (`BENCH_PLATFORM=compose`, [bench/ab_compose.sh](../bench/ab_compose.sh)): the laptop has 7.9 GB, and the Kubernetes control plane left it paging (M1 Problem 15).
 
 ## Keep this map current
 

@@ -26,7 +26,7 @@ data:
   JOB_MAX_ATTEMPTS: "3"
   # Tracing (M1 step 9): Jaeger in deploy/k8s/jaeger.yaml
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
-  TRACE_SAMPLE_RATIO: "1.0"
+  TRACE_SAMPLE_RATIO: "0.1"
   MAX_BODY_BYTES: "1048576"
   MAX_TEXTS: "64"
   MAX_TEXT_BYTES: "8192"

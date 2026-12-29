@@ -20,7 +20,7 @@ Read **[00-the-story.md](00-the-story.md)** first: the whole project as one stor
 | Status | Milestone | One sentence | Doc |
 |---|---|---|---|
 | ✅ | M0 Baseline and skeleton | Made v1 reproducible from a clean clone, measured it honestly, and added tests and CI | [M0-baseline.md](M0-baseline.md) |
-| ⏳ | M1 Fix and measure | Deadlines, per-lane admission, reliable jobs, and the other section 5 gaps | — |
+| ✅ | M1 Fix and measure | Deadlines, Little's-law admission, priority lanes, reliable jobs, tracing and SLO alerts, measured against v1 | [M1-fix-and-measure.md](M1-fix-and-measure.md) |
 | ⏳ | M2 Adaptive platform | Adaptive batching, gRPC, autoscaling, multi-model, canaries | — |
 | ⏳ | M3 MCP servers | Tools for agents, with permissions enforced by servers and RBAC | — |
 | ⏳ | M4 Autopilot | Multi-agent on-call: planner, workers, judge, fix in staging, PR | — |
@@ -32,10 +32,10 @@ Read **[00-the-story.md](00-the-story.md)** first: the whole project as one stor
 ```mermaid
 flowchart LR
     subgraph req["Request: 'Pump pressure dropped below threshold'"]
-        r0["M0: /v1/inference<br/>29 ms inference, then a cache hit"] --> r1["M1: /v1/embed with a deadline<br/>(to measure)"] --> r2["M2: adaptive batch, gRPC<br/>(to measure)"]
+        r0["M0: /v1/inference<br/>29 ms inference, then a cache hit"] --> r1["M1: /v1/embed, 500 ms deadline,<br/>one trace across both services"] --> r2["M2: adaptive batch, gRPC<br/>(to measure)"]
     end
     subgraph inc["Incident: MAX_WAIT_MS 10 → 500"]
-        i0["M0-M3: no alert yet"] --> i4["M4: Autopilot diagnoses<br/>and proposes revert_config"] --> i5["M5: scored in the eval suite"]
+        i0["M0: nothing notices"] --> i1["M1: latency SLO alert fires<br/>after 411 s"] --> i4["M4: Autopilot diagnoses<br/>and proposes revert_config"] --> i5["M5: scored in the eval suite"]
     end
 ```
 
@@ -45,7 +45,7 @@ flowchart LR
 >
 > **Design:** v2 splits the problem into two loops. The fast loop handles deadlines, admission sized by Little's law, priority lanes and adaptive batching, all in deterministic code with no LLM. The slow loop is Autopilot, LangGraph agents that diagnose incidents through permission-checked MCP servers. They test a fix in staging and open a pull request for a human to approve.
 >
-> **Results so far:** M0 measured the honest baseline (3 runs per setting, median and range) and put 51 automated checks in CI. M1 results go here once measured.
+> **Results so far:** M0 measured the honest baseline. M1 made overload predictable: in alternating runs against v1's own images, the p95 of successful requests under overload fell from 8 to 9 seconds to 230 to 290 ms, rejected requests get an answer in milliseconds, and useful throughput at 100 requests per second rose from 18 to 30 per second. Killing a worker mid-job lost no job in 10 tries, and the running-example misconfiguration now fires an SLO alert. It cost about 8% of throughput at 50 RPS with batching, which I report alongside.
 
 ## Where else to look
 

@@ -197,10 +197,10 @@ Run everything with `make check`; CI runs the same checks: [.github/workflows/ci
 - **Cause:** `${VAR}` with no defaults. The worker would crash on `int("")`.
 - **Fix:** `${VAR:-default}` for every variable, and configurable host ports ([docker-compose.yml](../docker-compose.yml)). Port 8080 is taken on the dev laptop, so `.env` sets `GATEWAY_PORT=18080`.
 
-### Problem 4: The worker needs the internet to start 🌐 (open)
+### Problem 4: The worker needs the internet to start 🌐 (fixed in M1 step 2)
 - **Symptom:** every worker start downloads the tokenizer from Hugging Face.
 - **Cause:** `AutoTokenizer.from_pretrained` at startup ([worker/model.py](../worker/model.py)).
-- **Fix:** M1 bakes the tokenizer into the image (design doc section 5).
+- **Fix (M1 step 2):** the tokenizer is saved by `make model` and baked into the image, with a model registry that pins the revision and checks file checksums. The worker now starts with `docker run --network none` ([M1 doc](M1-fix-and-measure.md)).
 
 ### Problem 5: The v1 p95 numbers hid failures 📉
 - **Symptom:** v1 reported p95 ≈ 9 s at 50 and 100 RPS and looked merely slow.
@@ -224,10 +224,11 @@ Run everything with `make check`; CI runs the same checks: [.github/workflows/ci
 - **Cause:** unknown (first run after a worker restart).
 - **Result:** in 4 later runs, p95 stayed between 57 and 100 ms.
 
-### Problem 9: Batching at 50 RPS sometimes collapses 💥 (open, M1 fixes)
+### Problem 9: Batching at 50 RPS sometimes collapses 💥 (fixed in M1)
 - **Symptom:** across 5 runs it delivered 43.5, 35.7, 8.1, 18.3 and 30.2 RPS, with 0% to 75.5% errors.
 - **Cause (hypothesis):** when waits reach the gateway's 10 s timeout, the worker keeps computing answers nobody is waiting for, because v1 has no deadlines or cancellation. Useful throughput collapses.
 - **Fix:** M1's deadlines, dropping expired work, and admission sized by Little's law.
+- **Result (M1):** the hypothesis held. Deadlines alone made it worse (M1 Problem 12); with admission, 50 RPS with batching gave 30.8 [30.1 to 32.3] successful requests per second with a p95 of 175 ms in 3 runs on Docker Compose. See the M1 gate in [M1-fix-and-measure.md](M1-fix-and-measure.md).
 
 ### Problem 10: Every file looked unformatted 🪟
 - **Symptom:** `gofmt -l` listed every Go file.

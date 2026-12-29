@@ -1,8 +1,158 @@
 # M1: Fix and measure
 
-> 🚧 Draft. Only the problem log is filled in so far; the rest is written when M1 is done.
+> **One sentence:** the platform now protects itself: every request has a deadline, admission turns away what can't be finished in time, interactive traffic goes first, jobs survive a crashed worker, and alerts fire when the latency SLO burns, all measured against v1 under the same conditions.
 
-## Level N: Problems we hit and how we fixed them ⭐ 🔴
+**Status:** ✅ Done (11 steps, branches `m1-hygiene` to `m1-gate`; final build `775a4f0`)
+**Reading time:** about 30 minutes. Every level ends with a ✅ check.
+
+## 🧭 Levels
+
+| Level | Idea | Difficulty |
+|---|---|---|
+| 1 | What changed, in one picture | 🟢 |
+| 2 | Our sentence's journey now | 🟢 |
+| 3 | The cache knows which model made each answer | 🟡 |
+| 4 | Deadlines, and why they weren't enough | 🟡 |
+| 5 | Admission from Little's law | 🟠 |
+| 6 | Lanes and reliable jobs | 🟠 |
+| 7 | Seeing it: traces and SLO alerts | 🟠 |
+| 8 | Measuring on a small laptop | 🔴 |
+| 9 | Problems we hit and how we fixed them ⭐ | 🔴 |
+| — | Interview questions and answers | 🎯 |
+
+## The running example 🏃
+
+| What | Value at M1 | Where it came from |
+|---|---|---|
+| Endpoint | `POST /v1/embed` (`/v1/inference` still works) | [gateway/handlers.go](../gateway/handlers.go) |
+| First number of the embedding | `-0.05241018161177635` (float32; v1 returned `-0.05241018128356382`) | cluster smoke test, step 3 |
+| Cache entry | `cache:minilm-l6-v2:2026-12-27:1de76015...`, 1,536 bytes (v1: 8,075 bytes of JSON) | step 3, Redis `STRLEN` |
+| Deadline | 500 ms by default; with `deadline_ms: 1` → `503 deadline_exceeded` in milliseconds | step 5 smoke test |
+| One traced request | gateway 61.1 ms → worker `/infer` 35.7 ms → `embed` 22.6 ms (queue 14.4 ms, inference 6.8 ms) | Jaeger, step 9 |
+| ONNX vs PyTorch, worker's own code | cosine 1.00000004, max difference 0.00000016 | `make parity`, M1 gate |
+| **The incident** (`MAX_WAIT_MS` 10 → 500) | **caught:** `InteractiveLatencyBurnRateFast` fired after 411 s; control stayed quiet | [bench/reports/m1-gate.md](../bench/reports/m1-gate.md) |
+
+## Level 1 of 9: What changed, in one picture 🟢
+
+**🎯 Goal:** know the six new safety features and where they live.
+
+```mermaid
+flowchart LR
+    C[Client] -->|"texts, lane, deadline_ms"| G["Go gateway<br/>limits, deadline, cache,<br/>admission per lane"]
+    G -->|"traceparent, X-Deadline-Unix-Ms, lane"| W["Python worker<br/>two lanes, drops expired work"]
+    G <-->|"cache:{model}:{version}:{hash}"| R[(Redis)]
+    G -->|"XADD jobs:stream"| R
+    R -->|"XREADGROUP / XAUTOCLAIM"| W
+    G -.traces.-> J[Jaeger]
+    W -.traces.-> J
+    P[Prometheus<br/>SLO rules + alerts] -.scrapes.-> G
+    P -.scrapes.-> W
+```
+
+| Feature | Plain words | Step |
+|---|---|---|
+| Deadlines | Every request has a time limit; nobody computes an answer after it | 5 |
+| Admission | Only as much work goes in as can finish in time; the rest is told "busy" at once | 6 |
+| Lanes | Interactive goes first; bulk still gets every 4th batch | 7 |
+| Reliable jobs | A crashed worker loses no job | 8 |
+| Tracing | One trace per request across both services | 9 |
+| SLO alerts | A page when latency or errors burn the budget too fast | 10 |
+
+Plus the groundwork: shared HTTP connections (step 1), an offline model registry with checksums (step 2), a versioned float32 cache (step 3) and a real `/v1/embed` API with one error format (step 4).
+
+✅ **Check yourself:** which feature would have saved v1 at 100 RPS? *(Deadlines plus admission together: deadlines alone made it worse, see Level 4.)*
+
+## Level 2 of 9: Our sentence's journey now 🟢
+
+**🎯 Goal:** follow "Pump pressure dropped below threshold" through every check.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant R as Redis
+    participant W as Worker
+    C->>G: {"texts": ["Pump pressure dropped below threshold"]}
+    G->>G: valid? (64 texts, 8 KB each) lane? deadline = now + 500 ms
+    G->>R: cache:minilm-l6-v2:2026-12-27:{hash}?
+    alt hit
+        R-->>G: 1,536 bytes of float32
+    else miss
+        G->>G: enough time left? room in the interactive lane (4 texts)?
+        G->>W: POST /infer + deadline + traceparent
+        W->>W: interactive queue, batch, still in time? encode
+        W-->>G: embedding + model name and version
+        G->>R: save under that model's key
+    end
+    G-->>C: embeddings, cache_hits, timing, request_id = trace ID
+```
+
+✅ **Check yourself:** what does the client get if the interactive lane is full? *(`503 {"error": {"code": "overloaded"}}` with `Retry-After: 1`, in milliseconds, and the worker never sees the request.)*
+
+## Level 3 of 9: The cache knows which model made each answer 🟡
+
+**🎯 Goal:** understand why the key changed and where the version comes from.
+
+- **The key names the model and version:** `cache:{model}:{version}:{hash}`. A new model version can never be served an old model's embedding.
+- **The worker tells the gateway** which model answered, in every reply. The gateway doesn't keep its own copy of the version, so the two can't drift apart (Problem 6).
+- **Values are float32 bytes:** 1,536 bytes instead of 8,075 bytes of JSON for our sentence. The worker returns float32 too, so a hit and a miss give exactly the same numbers (Problem 5).
+
+✅ **Check yourself:** right after a gateway restart, does it read the cache? *(No: it doesn't know the current version until a worker answers, so it skips reads until then.)*
+
+## Level 4 of 9: Deadlines, and why they weren't enough 🟡
+
+**🎯 Goal:** see the surprise of the milestone.
+
+- **Step 5 gave every request a 500 ms deadline.** Requests stopped waiting 10 seconds: everything ended in about half a second.
+- **But useful work collapsed:** at 50 RPS with batching, successful requests per second fell from 30.3 to 1.9 (Problem 12). The worker still started work it couldn't finish in time, so almost every answer arrived after the gateway had given up.
+- **Lesson:** a deadline protects the *client's* time. It does nothing for the *server's* time. That needs admission.
+
+✅ **Check yourself:** why did no-batching collapse even harder? *(Every request ran at once in its own thread, so all of them slowed down together and all missed the deadline.)*
+
+## Level 5 of 9: Admission from Little's law 🟠
+
+**🎯 Goal:** size the limit from a measurement, not a guess.
+
+- **Little's law:** work in flight = throughput × time each item takes. If the worker sustains 19.9 requests per second and each should take at most 0.2 s, at most 19.9 × 0.2 ≈ 4 texts should be in flight.
+- **Measured with a rate sweep** ([bench/sweep.py](../bench/sweep.py)): the highest rate where it *and every lower rate* keep p95 under 200 ms. Median of 3 sweeps: 19.9 RPS.
+- **Only cache misses count,** because hits never reach the worker.
+- **The worker also skips work that can't finish in time,** but only when others are waiting. Without that rule, one slow cold-start batch locked the worker out (Problem 14).
+- **Result:** at 50 RPS with batching, 1.1 → 30.8 successful requests per second, p95 175 ms for admitted requests.
+
+✅ **Check yourself:** why not just keep v1's limit of 500? *(500 requests in flight means about 25 seconds of queue at 20 RPS: every one of them would miss a 500 ms deadline.)*
+
+## Level 6 of 9: Lanes and reliable jobs 🟠
+
+**🎯 Goal:** know how bulk work stays out of the way and never gets lost.
+
+- **Two lanes in the worker:** interactive first; when both have work, every 4th batch is bulk's; lanes never share a batch; an interactive arrival ends a filling bulk batch at once.
+- **Jobs on Redis Streams:** the gateway writes payload, job hash and stream entry in one transaction. The worker reads through a consumer group and **acknowledges only after writing the result**. A reaper takes over messages left unacknowledged too long (`XAUTOCLAIM`). A completed job is never recomputed. After 3 attempts a job goes to `jobs:dead`.
+- **Kill test:** kill the worker mid-job, 10 times: **10 of 10 passed**, every job completed, and only the job in flight needed a second attempt.
+
+✅ **Check yourself:** what if the worker dies after writing the result but before acknowledging? *(The message is delivered again, the worker sees `status: completed`, acknowledges and stops. No double work.)*
+
+## Level 7 of 9: Seeing it: traces and SLO alerts 🟠
+
+**🎯 Goal:** find any request's path, and get paged when users suffer.
+
+- **Tracing:** OpenTelemetry in both services, Jaeger as the backend. The `request_id` in every response is the trace ID. Tracing every request cost 10 to 20% under overload, so the default sample ratio is 0.1 (Problem 18); at 0.1 the gate saw no measurable cost.
+- **Three SLOs:** 99% of admitted interactive requests under 200 ms; 99.5% of interactive requests without a 5xx (rejections count); 99% of jobs done within 5 minutes.
+- **Burn-rate alerts:** page when the budget burns 14.4x too fast over 1 hour *and* 5 minutes; ticket at 6x over 6 hours and 30 minutes. Generated from one table and unit-tested with promtool.
+- **The incident is caught:** with `MAX_WAIT_MS` at 500, the fast latency alert fired after 411 s; at 10 it stayed quiet.
+
+✅ **Check yourself:** why two windows per alert? *(The long window shows the burn is real, not a blip; the short one shows it's still happening, so the alert stops soon after a fix.)*
+
+## Level 8 of 9: Measuring on a small laptop 🔴
+
+**🎯 Goal:** know why the numbers can be trusted, and their limits.
+
+- **Alternating runs (A/B):** old and new images take turns on the same stack, 3 runs each, so both see the same machine conditions. Each run's `machine.txt` records free memory.
+- **Docker Compose instead of Kubernetes for benchmarks:** the Kubernetes control plane left the 7.9 GB laptop with 20 to 150 MB free (Problem 15). Compose runs the same images with the same CPU limits in about 1 GB.
+- **Limits:** absolute numbers on Compose aren't comparable with the Kubernetes baseline, so the M1 gate re-ran v1's own images next to the final build. Capacity sweeps were noisy (Problem 13).
+
+✅ **Check yourself:** why re-run v1 instead of comparing with `baseline-v1.md`? *(That baseline ran on Kubernetes with an ingress and a different machine state. Only runs from the same session on the same platform compare fairly.)*
+
+## Level 9 of 9: Problems we hit and how we fixed them ⭐ 🔴
 
 ### Problem 1: Two size limits, and the outer one answers in HTML 🧱
 - **Symptom:** after step 1, a 1.1 MB request through `http://inferedge.local` got `413 Request Entity Too Large` as an nginx HTML page, not the gateway's JSON error.
@@ -40,10 +190,11 @@
 - **Fix:** (c). Every `/infer` response carries `model`, `model_version` and `normalization`. The gateway writes under the version that produced the value and reads under the last version a worker reported. Before the first response after a restart, reads are skipped (`inferedge_cache_skipped_total{reason="model_unknown"}`). An unknown normalization rule, or an old worker that reports nothing, means no caching rather than a wrong key.
 - **Result:** a test stores a v1 entry, switches the reported version to v2 and checks the v1 entry is not served. Removing the version from the key makes three tests fail (checked by mutation).
 
-### Problem 7: The parity check doesn't run the worker's own code (open)
+### Problem 7: The parity check didn't run the worker's own code 🧬
 - **Symptom:** after step 3 changed the worker's output to float32, `make parity` still passed, but it would have passed whatever the worker did.
 - **Cause:** [model/verify_parity.py](../model/verify_parity.py) has its own copy of mean pooling and normalization instead of calling `EmbeddingModel.encode`.
-- **Fix (planned):** make the parity check call the worker's `encode`, so the gate tests what is served. Checked by hand for step 3: max difference from PyTorch 0.00000013.
+- **Fix (M1 gate):** [model/verify_parity.py](../model/verify_parity.py) now calls the worker's `EmbeddingModel.encode` (with `verify=False`, because a fresh export is checked before its checksums go into the registry).
+- **Result:** max absolute difference from PyTorch 0.00000016, cosine 1.00000004 for our sentence.
 
 ### Problem 8: The machine ran out of memory, and the benchmark blamed the code 🧠
 - **Symptom:** step 3's first 3 runs were slower everywhere: at 50 RPS with batching, achieved throughput fell from 38.2 to 21.3 RPS with 36% failed, and even 10 RPS got slower. The cache change can't slow down light load.
@@ -76,7 +227,7 @@
 - **Fix:** step 6.
 - **Result (step 6, on Docker Compose):** at 50 RPS with batching, successful requests per second went from 1.1 [1.0 to 3.3] back to 30.8 [30.1 to 32.3], with a p95 of 175 ms for admitted requests; at 100 RPS from 0.1 to 31.4 ([bench/reports/m1-step6-capacity-admission.md](../bench/reports/m1-step6-capacity-admission.md)).
 
-### Problem 13: Measuring capacity on a laptop that was out of memory 📏 (open)
+### Problem 13: Measuring capacity on a laptop that was out of memory 📏 (open: re-measure)
 - **Symptom:** three rate sweeps on the same code gave capacities of 19.9, 15.0 and 24.9 RPS. Single rates jumped between about 200 ms and several seconds p95 from sweep to sweep, and `make check` took over 10 minutes instead of under 2.
 - **Cause:** the host had as little as 21 MB free with up to 55,000 pages/s of paging (recorded in each run's `machine.txt`). The first sweep's rule also let a lucky 45 RPS count after 35 and 40 had failed, and it had no warm-up.
 - **Fix so far:** the sweep warms up first and counts a rate only if every lower rate also passed, with the 200 ms latency target as its p95 bar. Admission uses the median, 19.9 RPS, giving a limit of 4 texts. The step-6 A/B benchmark is held until the machine has enough free memory.
@@ -99,7 +250,7 @@
 ### Problem 16: Lanes may have cost a little throughput (open)
 - **Symptom:** in the alternating runs, step 7 at 50 RPS with batching had 28.0 [27.6 to 28.5] successful requests per second against step 6's 30.8 [30.1 to 32.3], and a p95 of 236 ms against 175 ms ([bench/reports/m1-step7-lanes.md](../bench/reports/m1-step7-lanes.md)).
 - **Why it isn't settled:** the no-batching path, which step 7 didn't change, moved about 15 to 20% the other way between the same arms, so a gap this size can come from the machine alone.
-- **Next:** re-measured at the M1 gate; if it holds, profile the batcher loop (a timed `asyncio.wait_for` per wait and an event instead of `asyncio.Queue`).
+- **Next:** the M1 gate compared v1, step 8 and the final build, not step 6 against step 7, so this is still unsettled. If it shows up again, profile the batcher loop (a timed `asyncio.wait_for` per wait and an event instead of `asyncio.Queue`).
 
 ### Problem 17: A test raced a real worker for its own job 🏁
 - **Symptom:** after step 8, the gateway's job integration test failed with `status running, attempts 1` where it expected a fresh `queued` job.
@@ -124,3 +275,64 @@
 ### Result: SLO rules tested before they ever fire 🚨
 - **What:** 12 recording rules and 6 multiwindow burn-rate alerts for the three SLOs, generated from one table and tested with promtool on made-up series: a latency SLO burning at 100x fires the fast alert; a healthy series fires nothing; 10% 5xx fires the availability alert; 10% slow jobs fires the slow alert but not the fast one.
 - **Checked by breaking it:** raising the fast latency threshold from 14.4x to 200x made its test fail. On the compose stack, Prometheus loaded both rule groups and the new SLI metrics appeared.
+
+### Problem 19: Light load without batching got a slower tail (open)
+- **Symptom:** in the M1 gate, 10 RPS without batching had a p95 of 28 [13 to 60] ms on v1 and 92 [91 to 101] ms on the final build; p50 stayed at 12 to 14 ms ([bench/reports/m1-gate.md](../bench/reports/m1-gate.md)).
+- **What it isn't:** step 8, before tracing, shows the same (89 ms). The default setup, batching on, went from 98 to 85 ms at 10 RPS.
+- **Next:** take traces of the slow 5% at 10 RPS and compare where the time goes; suspects are the job processor's polling loops in the same event loop and the gateway's cache write after each miss.
+
+### Result: the M1 gate 🏁
+- **What:** v1 (`53214e6`), step 8 and the final build (`775a4f0`) alternating on Docker Compose, 3 runs each ([bench/reports/m1-gate.md](../bench/reports/m1-gate.md)).
+- **Overload:** p95 of successful requests 8 to 9 s → 230 to 290 ms; p95 including failures about 10 s → about 0.2 s; successful requests per second at 100 RPS 18.2 → 30.0 (batching) and 13.0 → 30.3 (no batching).
+- **Costs:** at 50 RPS with batching about 8% fewer requests succeed (31.8 → 29.3) because admission rejects 41%; 10 RPS without batching has a slower tail (Problem 19).
+
+### Result: the incident is caught 🚨
+- **What:** the running-example incident (`MAX_WAIT_MS` 10 → 500) on the final build at 10 RPS ([bench/reports/m1-gate.md](../bench/reports/m1-gate.md)).
+- **Result:** successful requests slowed to a p50 of 321 ms and 44% hit their deadline; `InteractiveLatencyBurnRateFast` went pending at 291 s and fired at 411 s. The control run at 10 ms stayed quiet for 420 s (p95 45 ms).
+- **A mistake on the way:** the first control showed the alert "firing" after 10 s because Prometheus, recreated without `-V`, kept its data in an anonymous volume. That run is kept and marked invalid.
+
+
+## 🗂️ Every file this milestone added or changed
+
+| File | What it does |
+|---|---|
+| [gateway/httpconfig.go](../gateway/httpconfig.go) | Shared worker client, body limit, config |
+| [gateway/handlers.go](../gateway/handlers.go), [gateway/apierror.go](../gateway/apierror.go) | `/v1/embed`, the v1 alias, one error format |
+| [gateway/cache.go](../gateway/cache.go) | Versioned float32 cache |
+| [gateway/deadline.go](../gateway/deadline.go), [gateway/admission.go](../gateway/admission.go), [gateway/lanes.go](../gateway/lanes.go) | Deadlines, Little's-law admission, lanes |
+| [gateway/jobs.go](../gateway/jobs.go) | Jobs on Redis Streams |
+| [gateway/tracing.go](../gateway/tracing.go), [gateway/slo.go](../gateway/slo.go) | Tracing and SLI metrics |
+| [worker/batcher.py](../worker/batcher.py), [worker/deadline.py](../worker/deadline.py) | Two lanes, dropping work that can't finish |
+| [worker/jobs.py](../worker/jobs.py) | Consumer group, reaper, dead letters |
+| [worker/registry.py](../worker/registry.py), [models/registry.yaml](../models/registry.yaml), [model/registry_tool.py](../model/registry_tool.py) | Model registry with checksums |
+| [worker/tracing.py](../worker/tracing.py), [worker/metrics.py](../worker/metrics.py) | Tracing and new metrics |
+| [model/export_onnx.py](../model/export_onnx.py), [model/verify_parity.py](../model/verify_parity.py) | Pinned export; parity on the worker's own code |
+| [prometheus/rules/](../prometheus/rules/) | SLO rules, their generator and promtool tests |
+| [deploy/k8s/](../deploy/k8s/) | Config for every new setting, Jaeger, Prometheus rules, ingress body size |
+| [docker-compose.yml](../docker-compose.yml) | Tagged images, CPU limits, Jaeger, rules |
+| [bench/](../bench/) | Compose mode, A/B script, sweep, job kill test, incident check, memory in `machine.txt` |
+| [bench/reports/](../bench/reports/) | Every run, one report per step, [m1-gate.md](../bench/reports/m1-gate.md) |
+
+## 🎯 Interview questions and answers
+
+**Q:** What was the most surprising result of M1?
+**A:** Adding deadlines made overload worse. At 50 RPS, successful requests per second fell from 30 to 2: every request ended quickly, but the worker kept starting work it couldn't finish in time. Deadlines protect the client's time; admission protects the server's. With admission sized from measured capacity, the same load gave 30.8 successful requests per second with a 175 ms p95.
+
+**Q:** How did you choose the admission limit?
+**A:** Little's law: in-flight = throughput × latency target. I measured sustainable throughput with a rate sweep, counting the highest rate where it and every lower rate kept p95 under 200 ms, and took the median of three sweeps: 19.9 RPS, so 4 texts in flight. It's probably conservative because the laptop was short of memory during the sweeps, so it's a single config value to re-measure, not a constant.
+
+**Q:** How do you know jobs aren't lost?
+**A:** Workers acknowledge a stream message only after writing the result, a reaper reclaims messages left pending, and results are keyed by job ID so a second delivery does no harm. I tested it by killing the worker mid-job 10 times: every job completed every time.
+
+**Q:** Did M1 make anything worse?
+**A:** Yes, two things. At 50 RPS with batching, about 8% fewer requests succeed than in v1, because admission rejects 41% to keep admitted ones near 230 ms instead of 8.8 seconds. And at 10 RPS without batching, the p95 rose from 28 to 92 ms for a reason I haven't found yet. Both are written down with their numbers.
+
+**Q:** Why did you move benchmarks from Kubernetes to Docker Compose?
+**A:** The laptop has 7.9 GB, and with the Kubernetes control plane running it had 20 to 150 MB free and paged heavily; three capacity sweeps of the same code gave 15.0, 19.9 and 24.9 RPS. Compose runs the same images with the same CPU limits in about 1 GB. I kept every comparison fair by alternating builds in one session, and for the final gate I rebuilt v1 from its commit and ran it next to the final build.
+
+**Q:** How would you know if someone broke the batching config in production?
+**A:** I tested exactly that: with `MAX_WAIT_MS` raised from 10 to 500, the fast latency burn-rate alert fired after about 7 minutes, and with 10 it stayed quiet. In M4, Autopilot starts from that alert.
+
+## 📝 Q&A log (added when you ask about this milestone)
+
+*(empty so far)*

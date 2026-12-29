@@ -14,11 +14,15 @@ MODEL_NAME = os.getenv("MODEL_NAME", "minilm-l6-v2")
 
 
 class EmbeddingModel:
-    def __init__(self):
+    def __init__(self, verify: bool = True):
+        """Load the registry entry MODEL_NAME. verify=False skips the checksum
+        check; only model/verify_parity.py uses it, because a fresh export is
+        parity-checked before its new checksums go into the registry."""
         print(f"Loading model {MODEL_NAME} from registry {REGISTRY_PATH}", flush=True)
 
         self.entry: ModelEntry = load_entry(REGISTRY_PATH, MODEL_NAME, BASE_DIR)
-        verify_artifacts(self.entry)
+        if verify:
+            verify_artifacts(self.entry)
 
         print(
             f"Checksums match; loading {self.entry.name} version {self.entry.version}",

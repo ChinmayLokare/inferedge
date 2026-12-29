@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-29 (M1 step 10, branch `m1-slos`).
+Last checked against the code: 2026-12-29 (M1 gate, branch `m1-gate`).
 
 ## 1. Services and their dependencies
 
@@ -105,7 +105,7 @@ classDiagram
 | [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
 | [tracing.py](../worker/tracing.py) | `init_tracing` (FastAPI instrumentation when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), `span` (child span; no-op when off) |
 | [deadline.py](../worker/deadline.py) | `parse_deadline` (header to a `time.monotonic()` deadline), `expired`, `will_miss`, `ewma`, `DeadlineExceeded`; no framework imports |
-| [model.py](../worker/model.py) | `EmbeddingModel` (loads the registry entry `MODEL_NAME`, verifies checksums, loads tokenizer from a local folder), `REGISTRY_PATH`, `MODEL_NAME` |
+| [model.py](../worker/model.py) | `EmbeddingModel(verify=True)` (loads the registry entry `MODEL_NAME`, verifies checksums unless `verify=False`, loads tokenizer from a local folder, returns float32), `REGISTRY_PATH`, `MODEL_NAME` |
 | [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
 | [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline, lane)`; one deque per lane; `pick_lane` chooses interactive first and bulk every `BULK_EVERY_N`-th batch when both wait; lanes never share a batch, and an interactive arrival ends a filling bulk batch; expired items are dropped on arrival, when taken from a queue, and once more before inference, together with items that can't finish within `expected_inference_seconds` while other work waits), `BatchItem` (with `deadline`, `lane`), `drop_expired`, `pick_lane`, `INTERACTIVE`, `BULK` |
 | [jobs.py](../worker/jobs.py) | `JobProcessor` (`ensure_group`, `read_once` (XREADGROUP), `reap_once` (XAUTOCLAIM after `JOB_CLAIM_IDLE_MS`), `handle` (count attempt, skip if completed, embed, write, then XACK; bury at `JOB_MAX_ATTEMPTS`), `embed` (batcher bulk lane)); `STREAM`, `DEAD_STREAM`, `GROUP` |
@@ -118,9 +118,13 @@ classDiagram
 |---|---|
 | [model/export_onnx.py](../model/export_onnx.py) | `main()`: exports the registry's pinned revision to `model/minilm.onnx`, `minilm.onnx.data` and `model/tokenizer/` |
 | [model/registry_tool.py](../model/registry_tool.py) | `check` / `update` the sha256 values in [models/registry.yaml](../models/registry.yaml); exit 1 on mismatch |
-| [model/verify_parity.py](../model/verify_parity.py) | `main() -> int`: PyTorch vs ONNX, thresholds from [model/parity.toml](../model/parity.toml), exit 1 on failure |
+| [model/verify_parity.py](../model/verify_parity.py) | `main() -> int`: PyTorch vs the worker's own `EmbeddingModel(verify=False).encode`, thresholds from [model/parity.toml](../model/parity.toml), exit 1 on failure |
 | [model/test_onnx.py](../model/test_onnx.py), [model/baseline_pytorch.py](../model/baseline_pytorch.py) | Manual timing scripts |
-| [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` |
+| [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching` (k8s ConfigMap or compose recreate, `BENCH_PLATFORM`), `flush_redis`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` (+ `host_memory`), `prepare_run_dir(label)`; `BENCH_DEPLOYED_COMMIT` |
+| [bench/ab_compose.sh](../bench/ab_compose.sh) | Alternating runs of tagged image sets on compose (ADR-0010) |
+| [bench/sweep.py](../bench/sweep.py) | Rate sweep: sustainable throughput for admission |
+| [bench/job_kill_test.py](../bench/job_kill_test.py) | Kills the compose worker mid-job and checks no job is lost |
+| [bench/slo_incident_check.py](../bench/slo_incident_check.py) | Sends traffic and waits for `InteractiveLatencyBurnRateFast` (the `MAX_WAIT_MS` incident) |
 | [bench/aggregate.py](../bench/aggregate.py) | `aggregate(run_dirs)`: median and min-to-max over repeat runs |
 
 ## 3. User-facing flows

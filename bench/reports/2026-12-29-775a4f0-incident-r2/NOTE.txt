@@ -1,0 +1,1 @@
+INVALID control: Prometheus was recreated without -V, so it kept the incident run's data in its anonymous volume and the alert was still firing. Redone in the next run folder.

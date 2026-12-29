@@ -1,0 +1,7 @@
+Incident check: InteractiveLatencyBurnRateFast at 10 RPS
+config: {"ADMISSION_LATENCY_TARGET_MS": "200", "BATCHING_ENABLED": "true", "BULK_ADMISSION_LIMIT": "64", "BULK_DEFAULT_DEADLINE_MS": "30000", "BULK_EVERY_N": "4", "CACHE_ENABLED": "true", "CACHE_TTL_SECONDS": "3600", "DEFAULT_DEADLINE_MS": "500", "DEFAULT_MODEL": "minilm-l6-v2", "INTERACTIVE_CAPACITY_RPS": "19.9", "JOB_CLAIM_IDLE_MS": "30000", "JOB_MAX_ATTEMPTS": "3", "MAX_BATCH_SIZE": "16", "MAX_BODY_BYTES": "1048576", "MAX_DEADLINE_MS": "30000", "MAX_TEXTS": "64", "MAX_TEXT_BYTES": "8192", "MAX_WAIT_MS": "500", "MIN_FORWARD_MS": "10", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://jaeger:4318", "REDIS_URL": "redis://redis:6379", "TRACE_SAMPLE_RATIO": "0.1", "WORKER_MAX_IDLE_CONNS": "256", "WORKER_URL": "http://worker:8000", "images": {"gateway": "inferedge-gateway:local", "worker": "inferedge-worker:local"}}
+responses by status: {503: 1802, 200: 2311, 502: 1}
+p50 / p95 of successes: 321 / 440 ms
+5m latency error ratio at the end: 0.9325301204819277
+pending after: 291 s
+firing after: 411 s

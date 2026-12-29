@@ -24,9 +24,25 @@ M0 also made the project trustworthy to change. A fresh clone now builds. The mo
 
 ➡️ Details: [M0-baseline.md](M0-baseline.md)
 
-## Chapter 1: the platform protects itself (M1) ⏳
+## Chapter 1: the platform protects itself (M1) ✅
 
-*Next.* Our sentence gets a deadline (500 ms). If it can't be answered in time, it's rejected in milliseconds instead of failing after 10 seconds, and the worker never wastes effort on it. Jobs stop getting lost when a worker crashes. Every claim will be measured against the Chapter 0 baseline.
+Our sentence now arrives at `/v1/embed` with a **500 ms deadline**. The gateway checks its cache under a key that names the model and version, and stores answers as compact float32 bytes. If the worker is busy, the request is told "busy" in milliseconds instead of waiting 10 seconds.
+
+The big lesson came halfway. **Deadlines alone made overload worse:** at 50 requests per second, successful requests fell from 30 to 2 per second, because the worker kept starting work it couldn't finish in time. The fix was **admission sized by Little's law:** I measured how much one worker sustains (19.9 requests per second within 200 ms) and let in only that much work. The same load then gave 30.8 successful requests per second.
+
+The rest of M1:
+- **Lanes:** interactive requests go first; bulk work still gets every 4th batch.
+- **Reliable jobs:** a crashed worker no longer loses jobs. I killed it mid-job 10 times and every job finished.
+- **Tracing:** our sentence now leaves one trace across both services, and its `request_id` is the trace ID.
+- **SLO alerts:** an alert fires when latency or errors burn the budget too fast.
+
+**The final comparison**, v1 and the final build alternating on the same stack: under overload, the p95 of successful requests fell from **8 to 9 seconds to 230 to 290 ms**. At 100 requests per second, useful throughput rose from **18 to 30** per second. Two costs are written down too: about 8% less throughput at 50 requests per second with batching, and a slower tail at light load without batching.
+
+**The incident in M1?** I raised `MAX_WAIT_MS` to 500. Successful requests slowed to about 320 ms, and the latency alert **fired after about 7 minutes**. With the normal value, it stayed quiet. Nobody fixes it automatically yet; that's M4.
+
+The numbers are in [bench/reports/m1-gate.md](../bench/reports/m1-gate.md).
+
+➡️ Details: [M1-fix-and-measure.md](M1-fix-and-measure.md)
 
 ## Chapters 2 to 6 ⏳
 

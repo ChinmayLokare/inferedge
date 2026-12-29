@@ -56,7 +56,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - Every change to serving behavior re-runs the benchmark. Every change to Autopilot prompts, menus or models re-runs the scenario suite.
 - Change infrastructure only through code: manifests, Helm, Terraform. Never `kubectl edit` or a cloud console.
   - One exception: `bench/benchmark.py` toggles `BATCHING_ENABLED` on the local cluster and restores it.
-- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc. Latest: [0009](docs/adr/0009-benchmark-repeat-runs.md).
+- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc. Latest: [0010](docs/adr/0010-alternating-runs-on-compose.md).
 - **`docs/code-map.md` must match the code.** Update it in the same change; its checklist says when.
 - **`interview/` must match the code.**
   - Write `interview/M<n>-<name>.md` when a milestone is done, before its commit.
@@ -72,10 +72,11 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 | Milestone | Status |
 |---|---|
 | M0 Baseline and skeleton | ✅ done 2026-12-27 on `m0-baseline` (CI green; not yet merged to `main`) |
-| M1 Fix and measure | 🚧 in progress (step 1 `m1-hygiene`) |
+| M1 Fix and measure | ✅ done 2026-12-29 (11 step branches `m1-hygiene` to `m1-gate`, pushed; not yet merged to `main`) |
 | M2 to M6 | not started |
 
-- **Deployed:** v1 on local Docker Desktop Kubernetes (namespace `inferedge`), ingress-nginx controller-v1.15.1.
+- **Deployed:** the M1 build on Docker Compose (benchmarks; ADR-0010). Kubernetes manifests are up to date but Kubernetes is switched off in Docker Desktop to save memory; turn it on and run `make deploy` to use them.
+- **M1 gate:** [bench/reports/m1-gate.md](bench/reports/m1-gate.md), v1 vs final alternating on compose, 2026-12-29.
 - **v1 baseline:** [bench/reports/baseline-v1.md](bench/reports/baseline-v1.md), 3 runs on 2026-12-27.
 
 **Decisions**
@@ -86,6 +87,9 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-27: M1 plan approved (11 steps, one branch and PR each; see design.md section 15 and the M1 interview doc when written).
 - 2026-12-27: keep v1 metric names; only new metrics get the `inferedge_` prefix (baseline queries keep working).
 - 2026-12-27: tracing backend is Jaeger all-in-one (one local pod, lowest memory).
+- 2026-12-28: standing approval to push each `m1-*` step branch during M1.
+- 2026-12-29: benchmarks run on Docker Compose with alternating builds (ADR-0010); Kubernetes off in Docker Desktop, `%USERPROFILE%\.wslconfig` caps the WSL VM at 3 GB.
+- 2026-12-29: admission capacity `INTERACTIVE_CAPACITY_RPS` 19.9 (median of 3 sweeps), limit 4 texts; trace sample ratio 0.1 (1.0 cost 10–20% under overload).
 
 ## 5. Commands
 
@@ -103,7 +107,10 @@ make typecheck                 # Pyright
 make test                      # Go and Python tests (Redis tests skip without Redis)
 make check                     # lint + typecheck + test, same as CI
 kubectl port-forward -n inferedge svc/prometheus 9091:9090   # needed by the benchmark (run in a second terminal)
-make bench                     # benchmark 10/50/100 RPS -> bench/reports/<date>-<commit>-r<n>/
+make bench                     # benchmark 10/50/100 RPS on Kubernetes -> bench/reports/<date>-<commit>-r<n>/
+bash bench/ab_compose.sh old:<commit> new:<commit>  # alternating runs on compose (tag images inferedge-*:old/new first)
+make test-rules                # promtool tests for the SLO rules (needs Docker)
+.venv/Scripts/python prometheus/rules/gen_slo_rules.py   # after editing the SLO table: regenerate slo.yml + k8s ConfigMap
 .venv/Scripts/python bench/aggregate.py bench/reports/<run>-r1 bench/reports/<run>-r2 bench/reports/<run>-r3   # median and range over runs
 ```
 
@@ -119,6 +126,7 @@ Autopilot scenario commands get added in M4 and M5.
 - **gofmt reports every file:** Windows line endings in the working copy. The repo stores LF (`.gitattributes`). Fix once with `git rm --cached -r . && git reset --hard` on a clean tree, or strip CRs.
 - **Export fails with `No module named 'onnxscript'`:** install `model/requirements.txt` (`make dev`).
 - **`go test -race` fails on Windows:** it needs cgo and a C compiler. Plain `make test` skips `-race`; CI runs it.
-- **Benchmark says PRE-FLIGHT FAILED for :9091:** start the Prometheus port-forward above.
+- **Benchmark says PRE-FLIGHT FAILED for :9091:** start the Prometheus port-forward above (Kubernetes), or use `BENCH_PLATFORM=compose` with `BENCH_PROMETHEUS_URL=http://localhost:9090`.
+- **An alert is still firing on a fresh compose Prometheus:** `--force-recreate` keeps its anonymous data volume. Use `docker compose up -d --force-recreate -V prometheus`.
 - **Benchmark slower everywhere, even at 10 RPS:** check free memory first (`host memory` in each run's `machine.txt`). Under about 500 MB free the laptop pages and every number gets worse. Close apps, then compare against a control: deploy the old images and the new ones in turn and set `BENCH_DEPLOYED_COMMIT` (see `bench/reports/m1-step3-cache-key.md`).
 - **ingress-nginx is retired upstream** (last release 2026-03-19). Fine for local work; choose a replacement when the Helm chart is built in M2.

@@ -3,10 +3,8 @@ import tomllib
 from pathlib import Path
 
 import numpy as np
-import onnxruntime as ort
 import yaml
 from sentence_transformers import SentenceTransformer
-from transformers import AutoTokenizer
 
 BASE_DIR = Path(__file__).resolve().parent
 REPO_DIR = BASE_DIR.parent
@@ -14,26 +12,12 @@ _REGISTRY = yaml.safe_load((REPO_DIR / "models" / "registry.yaml").read_text(enc
 _ENTRY = next(m for m in _REGISTRY["models"] if m["name"] == "minilm-l6-v2")
 MODEL_NAME = _ENTRY["source"]["repo"]
 REVISION = _ENTRY["source"]["revision"]
-ONNX_PATH = REPO_DIR / _ENTRY["artifacts"]["onnx"]["path"]
-# The same local tokenizer the worker uses, so parity covers what is served.
-TOKENIZER_DIR = REPO_DIR / _ENTRY["artifacts"]["tokenizer_dir"]
 THRESHOLDS_PATH = BASE_DIR / "parity.toml"
 
-
-def mean_pooling(last_hidden_state, attention_mask):
-    mask = np.expand_dims(attention_mask, axis=-1)
-
-    summed = np.sum(last_hidden_state * mask, axis=1)
-
-    counts = np.clip(np.sum(mask, axis=1), a_min=1e-9, a_max=None)
-
-    return summed / counts
-
-
-def normalize(embeddings):
-    norms = np.linalg.norm(embeddings, axis=1, keepdims=True)
-
-    return embeddings / np.clip(norms, a_min=1e-12, a_max=None)
+# Run the worker's own code (tokenizer, ONNX session, pooling, normalization,
+# float32 output), so parity covers exactly what is served (M1 Problem 7).
+sys.path.insert(0, str(REPO_DIR / "worker"))
+from model import EmbeddingModel  # noqa: E402
 
 
 def main() -> int:
@@ -56,25 +40,9 @@ def main() -> int:
         texts, convert_to_numpy=True, normalize_embeddings=True
     )
 
-    print("Running ONNX model...")
+    print("Running the worker's EmbeddingModel...")
 
-    tokenizer = AutoTokenizer.from_pretrained(str(TOKENIZER_DIR), local_files_only=True)
-
-    session = ort.InferenceSession(str(ONNX_PATH), providers=["CPUExecutionProvider"])
-
-    encoded = tokenizer(texts, return_tensors="np", padding=True, truncation=True)
-
-    outputs = session.run(
-        None,
-        {
-            "input_ids": encoded["input_ids"].astype(np.int64),
-            "attention_mask": encoded["attention_mask"].astype(np.int64),
-        },
-    )
-
-    onnx_embeddings = mean_pooling(outputs[0], encoded["attention_mask"])
-
-    onnx_embeddings = normalize(onnx_embeddings)
+    onnx_embeddings = EmbeddingModel(verify=False).encode(texts).astype(np.float64)
 
     absolute_difference = np.abs(pytorch_embeddings - onnx_embeddings)
 

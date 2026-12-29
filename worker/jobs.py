@@ -228,7 +228,8 @@ class JobProcessor:
         await self.redis.expire(key, JOB_TTL_SECONDS)
         await self.redis.xack(STREAM, GROUP, message_id)
         JOBS_COMPLETED_TOTAL.inc()
-        took = seconds_since(await self.redis.hget(key, "created_at"))
+        created_at = await self.redis.hget(key, "created_at")
+        took = seconds_since(str(created_at) if created_at is not None else None)
         if took is not None:
             JOB_DURATION_SECONDS.observe(took)
         return "completed"

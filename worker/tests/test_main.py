@@ -44,6 +44,7 @@ def test_infer_reports_the_model_that_served_it(client):
         ({}, 422),  # schema: texts required
         ({"texts": ["  ", ""]}, 400),  # only blank texts
         ({"texts": ["pump", " "]}, 400),  # one blank text among others
+        ({"texts": ["pump"], "lane": "vip"}, 422),  # unknown lane
     ],
 )
 def test_infer_rejects_bad_input(client, body, status):

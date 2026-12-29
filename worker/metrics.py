@@ -35,3 +35,23 @@ DEADLINE_DROPPED_TOTAL = Counter(
     "Requests dropped because their deadline passed before inference",
     ["lane", "stage"],
 )
+
+# New in M1 step 7 (lanes), names from design.md section 7.10.
+LANE_QUEUE_DEPTH = Gauge(
+    "inferedge_queue_depth",
+    "Requests waiting in the batcher, by lane",
+    ["lane"],
+)
+
+LANE_QUEUE_WAIT_SECONDS = Histogram(
+    "inferedge_queue_wait_seconds",
+    "Time from arrival to the start of the batch that computed it",
+    ["lane", "model"],
+)
+
+LANE_BATCH_SIZE = Histogram(
+    "inferedge_batch_size",
+    "Items per inference batch",
+    ["model", "lane"],
+    buckets=(1, 2, 4, 8, 12, 16, 32, 64),
+)

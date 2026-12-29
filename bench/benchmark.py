@@ -30,6 +30,15 @@ PROMETHEUS_URL = os.getenv(
     "http://localhost:9091",
 )
 
+# Where the stack runs: "k8s" (local Docker Desktop cluster) or "compose"
+# (docker-compose.yml). Compose has no Kubernetes control plane, so it needs
+# far less memory on this laptop (M1 Problem 15). Set BENCH_TARGET_URL and
+# BENCH_PROMETHEUS_URL to match, e.g. http://localhost:18080/v1/inference
+# and http://localhost:9090. IMAGE_TAG picks which image tag compose runs.
+PLATFORM = os.getenv("BENCH_PLATFORM", "k8s").strip()
+if PLATFORM not in ("k8s", "compose"):
+    raise SystemExit(f"BENCH_PLATFORM must be k8s or compose, got {PLATFORM!r}")
+
 NAMESPACE = "inferedge"
 WORKER_DEPLOYMENT = "worker"
 CONFIGMAP = "inferedge-config"
@@ -115,6 +124,8 @@ class BenchmarkResult:
 def run_command(
     command: list[str],
     capture_output: bool = True,
+    env: dict[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> str:
     print(f"\n> {' '.join(command)}")
 
@@ -123,6 +134,8 @@ def run_command(
         capture_output=capture_output,
         text=True,
         check=False,
+        env=env,
+        cwd=cwd,
     )
 
     if result.returncode != 0:
@@ -198,12 +211,47 @@ def print_result(result: BenchmarkResult):
 CONFIG_CHANGED = False
 
 
+def compose(*args: str, env: dict[str, str] | None = None) -> None:
+    """Run `docker compose <args>` in the repo, with extra environment."""
+    run_command(["docker", "compose", *args], env={**os.environ, **(env or {})}, cwd=REPO_DIR)
+
+
+def wait_for_compose_worker(timeout_seconds: int = 180) -> None:
+    """Poll the worker's /healthz inside its container until the model is loaded."""
+    check = (
+        "import json,urllib.request;"
+        "h=json.load(urllib.request.urlopen('http://localhost:8000/healthz',timeout=2));"
+        "raise SystemExit(0 if h.get('model_loaded') else 1)"
+    )
+    end = time.time() + timeout_seconds
+    while time.time() < end:
+        result = subprocess.run(
+            ["docker", "compose", "exec", "-T", "worker", "python", "-c", check],
+            cwd=REPO_DIR,
+            capture_output=True,
+        )
+        if result.returncode == 0:
+            return
+        time.sleep(2)
+    raise RuntimeError(f"compose worker not healthy after {timeout_seconds} s")
+
+
 def set_batching(enabled: bool):
     global CONFIG_CHANGED
     CONFIG_CHANGED = True
     value = "true" if enabled else "false"
 
     print(f"\n{'=' * 70}\nSetting BATCHING_ENABLED={value}\n{'=' * 70}")
+
+    if PLATFORM == "compose":
+        # Recreate only the worker with the new setting; shell env beats .env.
+        compose(
+            "up", "-d", "--no-deps", "--force-recreate", "worker", env={"BATCHING_ENABLED": value}
+        )
+        wait_for_compose_worker()
+        print("Waiting for worker stabilization...")
+        time.sleep(5)
+        return
 
     patch = json.dumps(
         {
@@ -258,6 +306,10 @@ def set_batching(enabled: bool):
 
 def flush_redis():
     print("\nClearing Redis benchmark data...")
+
+    if PLATFORM == "compose":
+        compose("exec", "-T", "redis", "redis-cli", "FLUSHDB")
+        return
 
     run_command(
         [
@@ -1007,27 +1059,34 @@ def save_machine_info() -> None:
             "{{.NCPU}} CPUs, {{.MemTotal}} bytes memory, server {{.ServerVersion}}",
         ]
     )
-    k8s_version = optional_output(["kubectl", "version", "-o", "json"])
-    try:
-        k8s_version = json.loads(k8s_version)["serverVersion"]["gitVersion"]
-    except Exception:
-        pass
-
-    configmap = optional_output(
-        ["kubectl", "get", "configmap", CONFIGMAP, "-n", NAMESPACE, "-o", "jsonpath={.data}"]
-    )
-    worker_resources = optional_output(
-        [
-            "kubectl",
-            "get",
-            "deployment",
-            WORKER_DEPLOYMENT,
-            "-n",
-            NAMESPACE,
-            "-o",
-            "jsonpath={.spec.template.spec.containers[0].resources}",
-        ]
-    )
+    if PLATFORM == "compose":
+        platform_line = "platform: docker compose (no Kubernetes)"
+        config, worker_resources = compose_config()
+    else:
+        k8s_version = optional_output(["kubectl", "version", "-o", "json"])
+        try:
+            k8s_version = json.loads(k8s_version)["serverVersion"]["gitVersion"]
+        except Exception:
+            pass
+        platform_line = (
+            f"kubernetes: {k8s_version} (context "
+            f"{optional_output(['kubectl', 'config', 'current-context'])})"
+        )
+        config = optional_output(
+            ["kubectl", "get", "configmap", CONFIGMAP, "-n", NAMESPACE, "-o", "jsonpath={.data}"]
+        )
+        worker_resources = optional_output(
+            [
+                "kubectl",
+                "get",
+                "deployment",
+                WORKER_DEPLOYMENT,
+                "-n",
+                NAMESPACE,
+                "-o",
+                "jsonpath={.spec.template.spec.containers[0].resources}",
+            ]
+        )
 
     lines = [
         f"date: {dt.datetime.now().astimezone().isoformat(timespec='seconds')}",
@@ -1042,13 +1101,12 @@ def save_machine_info() -> None:
         f"logical cpus (host): {os.cpu_count()}",
         f"ram (host): {ram}",
         f"docker desktop vm: {docker_vm}",
-        f"kubernetes: {k8s_version} (context "
-        f"{optional_output(['kubectl', 'config', 'current-context'])})",
+        platform_line,
         f"python: {platform.python_version()}, aiohttp {aiohttp.__version__}",
         f"target: {TARGET_URL}",
         f"rates: {RATES}, duration per run: {TEST_DURATION_SECONDS} s, "
         f"client timeout: {REQUEST_TIMEOUT_SECONDS} s",
-        f"configmap at start: {configmap}",
+        f"config at start: {config}",
         f"worker resources: {worker_resources}",
         f"host memory at start: {host_memory()}",
     ]
@@ -1056,14 +1114,37 @@ def save_machine_info() -> None:
     MACHINE_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def compose_config() -> tuple[str, str]:
+    """Gateway + worker environment and worker limits, as compose resolves them."""
+    raw = optional_output(["docker", "compose", "config", "--format", "json"])
+    try:
+        services = json.loads(raw)["services"]
+    except Exception:
+        return raw, "unknown"
+    env = {
+        **services["gateway"].get("environment", {}),
+        **services["worker"].get("environment", {}),
+    }
+    images = {name: services[name].get("image") for name in ("gateway", "worker")}
+    limits = services["worker"].get("deploy", {}).get("resources", {}).get("limits", {})
+    return json.dumps({"images": images, **env}, sort_keys=True), json.dumps(limits)
+
+
 async def preflight(session: aiohttp.ClientSession) -> None:
     """Fail fast, with the fix, if the target or Prometheus is unreachable."""
     health_url = TARGET_URL.rsplit("/v1/", 1)[0] + "/healthz"
     checks = [
-        (health_url, "Is the stack deployed? kubectl get pods -n inferedge"),
+        (
+            health_url,
+            "Is the stack up? docker compose ps"
+            if PLATFORM == "compose"
+            else "Is the stack deployed? kubectl get pods -n inferedge",
+        ),
         (
             f"{PROMETHEUS_URL}/-/ready",
-            "Start: kubectl port-forward -n inferedge svc/prometheus 9091:9090",
+            "Is the compose prometheus service up? (default http://localhost:9090)"
+            if PLATFORM == "compose"
+            else "Start: kubectl port-forward -n inferedge svc/prometheus 9091:9090",
         ),
     ]
 

@@ -45,10 +45,10 @@ func TestInitAdmissionLimit(t *testing.T) {
 			t.Setenv("ADMISSION_LIMIT", tt.override)
 			initAdmission()
 
-			if gate.limit != tt.want {
-				t.Errorf("limit = %d, want %d", gate.limit, tt.want)
+			if gates[laneInteractive].limit != tt.want {
+				t.Errorf("limit = %d, want %d", gates[laneInteractive].limit, tt.want)
 			}
-			if got := testutil.ToFloat64(admissionLimit.WithLabelValues(lane)); got != float64(tt.want) {
+			if got := testutil.ToFloat64(admissionLimit.WithLabelValues(laneInteractive)); got != float64(tt.want) {
 				t.Errorf("inferedge_admission_limit = %v, want %d", got, tt.want)
 			}
 		})

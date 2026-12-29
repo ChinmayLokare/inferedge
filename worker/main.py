@@ -3,8 +3,8 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Literal
 
-from deadline import DeadlineExceeded, expired, parse_deadline
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from prometheus_client import (
@@ -13,7 +13,8 @@ from prometheus_client import (
 )
 from pydantic import BaseModel, Field
 
-from batcher import LANE, DynamicBatcher
+from batcher import INTERACTIVE, DynamicBatcher
+from deadline import DeadlineExceeded, expired, parse_deadline
 from jobs import JobProcessor
 from metrics import DEADLINE_DROPPED_TOTAL
 from model import EmbeddingModel
@@ -21,6 +22,7 @@ from model import EmbeddingModel
 
 class InferenceRequest(BaseModel):
     texts: list[str] = Field(min_length=1)
+    lane: Literal["interactive", "bulk"] = INTERACTIVE  # one of batcher.LANES
 
 
 class SingleInferenceResult(BaseModel):
@@ -63,17 +65,22 @@ async def startup_event():
 
     max_wait_ms = int(os.getenv("MAX_WAIT_MS", "10"))
 
+    # When both lanes have work, every BULK_EVERY_N-th batch comes from bulk.
+    bulk_every = int(os.getenv("BULK_EVERY_N", "4"))
+
     if batching_enabled:
         batcher = DynamicBatcher(
             model=model,
             max_batch_size=max_batch_size,
             max_wait_ms=max_wait_ms,
+            bulk_every=bulk_every,
         )
 
         await batcher.start()
 
         print(
-            f"Dynamic batching enabled: max_batch_size={max_batch_size}, max_wait_ms={max_wait_ms}",
+            f"Dynamic batching enabled: max_batch_size={max_batch_size}, "
+            f"max_wait_ms={max_wait_ms}, bulk_every={bulk_every}",
             flush=True,
         )
 
@@ -175,7 +182,7 @@ async def infer(
         raise HTTPException(status_code=400, detail=f"bad X-Deadline-Unix-Ms: {exc}") from exc
 
     try:
-        results = await _infer_texts(cleaned_texts, deadline)
+        results = await _infer_texts(cleaned_texts, deadline, request.lane)
     except DeadlineExceeded as exc:
         # The gateway maps this 503 to its own deadline_exceeded error.
         raise HTTPException(status_code=503, detail="deadline_exceeded") from exc
@@ -188,7 +195,9 @@ async def infer(
     )
 
 
-async def _infer_texts(cleaned_texts: list[str], deadline: float | None) -> list[dict]:
+async def _infer_texts(
+    cleaned_texts: list[str], deadline: float | None, lane: str = INTERACTIVE
+) -> list[dict]:
     assert model is not None
     if batching_enabled:
         if batcher is None:
@@ -198,12 +207,12 @@ async def _infer_texts(cleaned_texts: list[str], deadline: float | None) -> list
             )
 
         return list(
-            await asyncio.gather(*[batcher.infer(text, deadline) for text in cleaned_texts])
+            await asyncio.gather(*[batcher.infer(text, deadline, lane) for text in cleaned_texts])
         )
 
     else:
         if expired(deadline):
-            DEADLINE_DROPPED_TOTAL.labels(lane=LANE, stage="arrival").inc()
+            DEADLINE_DROPPED_TOTAL.labels(lane=lane, stage="arrival").inc()
             raise DeadlineExceeded()
 
         start = time.perf_counter()

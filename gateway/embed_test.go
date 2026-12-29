@@ -205,10 +205,10 @@ func TestEmbedHandlerOverloadedSetsRetryAfter(t *testing.T) {
 	setupGateway(t, ew.server.URL, false)
 	t.Setenv("ADMISSION_LIMIT", "1")
 	initAdmission()
-	if !tryAcquireAdmission(1) {
+	if !tryAcquireAdmission(laneInteractive, 1) {
 		t.Fatal("could not take the only slot")
 	}
-	defer releaseAdmission(1)
+	defer releaseAdmission(laneInteractive, 1)
 
 	rec := postJSON(embedHandler, "/v1/embed", `{"texts":["pump"]}`)
 
@@ -218,7 +218,7 @@ func TestEmbedHandlerOverloadedSetsRetryAfter(t *testing.T) {
 	if got := decodeError(t, rec); got.Code != "overloaded" {
 		t.Errorf("code = %s, want overloaded", got.Code)
 	}
-	if got := testutil.ToFloat64(admissionRejectedByReason.WithLabelValues(lane, "capacity")); got < 1 {
+	if got := testutil.ToFloat64(admissionRejectedByReason.WithLabelValues(laneInteractive, "capacity")); got < 1 {
 		t.Errorf("inferedge_admission_rejected_total{reason=capacity} = %v, want >= 1", got)
 	}
 }

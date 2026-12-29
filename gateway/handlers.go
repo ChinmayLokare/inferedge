@@ -46,11 +46,11 @@ type InferenceResponse struct {
 	CacheHit    bool      `json:"cache_hit"`
 }
 
-// /v1/embed shapes. Unknown fields (lane) are ignored until the step that
-// adds them.
+// /v1/embed shapes.
 type EmbedRequest struct {
 	Texts      []string `json:"texts"`
 	Model      string   `json:"model"`
+	Lane       string   `json:"lane"`
 	DeadlineMS *int     `json:"deadline_ms"`
 }
 
@@ -75,6 +75,7 @@ type EmbedResponse struct {
 // Worker /infer shapes.
 type WorkerRequest struct {
 	Texts []string `json:"texts"`
+	Lane  string   `json:"lane"`
 }
 
 type WorkerResult struct {
@@ -134,7 +135,7 @@ func cacheEnabled() bool {
 }
 
 // embedTexts embeds already-validated texts with the named model.
-func embedTexts(ctx context.Context, model string, texts []string) (*embedResult, *apiError) {
+func embedTexts(ctx context.Context, model, lane string, texts []string) (*embedResult, *apiError) {
 	result := &embedResult{
 		Embeddings: make([][]float64, len(texts)),
 		CacheHits:  make([]bool, len(texts)),
@@ -168,21 +169,21 @@ func embedTexts(ctx context.Context, model string, texts []string) (*embedResult
 
 	// Never forward a request that can't finish in time.
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < minForward {
-		return nil, deadlineError("before_send")
+		return nil, deadlineError(lane, "before_send")
 	}
 
 	// Admission counts only the texts the worker will compute.
-	if !tryAcquireAdmission(len(missIdx)) {
-		return nil, rejectCapacity()
+	if !tryAcquireAdmission(lane, len(missIdx)) {
+		return nil, rejectCapacity(lane)
 	}
-	defer releaseAdmission(len(missIdx))
+	defer releaseAdmission(lane, len(missIdx))
 
 	misses := make([]string, len(missIdx))
 	for j, i := range missIdx {
 		misses[j] = texts[i]
 	}
 
-	worker, apiErr := callWorker(ctx, misses)
+	worker, apiErr := callWorker(ctx, lane, misses)
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -223,8 +224,8 @@ func workerURL() string {
 }
 
 // callWorker sends texts to the worker and checks it answered one result each.
-func callWorker(ctx context.Context, texts []string) (*WorkerResponse, *apiError) {
-	payload, err := json.Marshal(WorkerRequest{Texts: texts})
+func callWorker(ctx context.Context, lane string, texts []string) (*WorkerResponse, *apiError) {
+	payload, err := json.Marshal(WorkerRequest{Texts: texts, Lane: lane})
 	if err != nil {
 		return nil, &apiError{http.StatusInternalServerError, "internal", "failed to encode worker request"}
 	}
@@ -241,7 +242,7 @@ func callWorker(ctx context.Context, texts []string) (*WorkerResponse, *apiError
 	resp, err := workerClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, deadlineError("waiting_for_worker")
+			return nil, deadlineError(lane, "waiting_for_worker")
 		}
 		return nil, &apiError{http.StatusBadGateway, "worker_unavailable", fmt.Sprintf("worker unavailable: %v", err)}
 	}
@@ -253,7 +254,7 @@ func callWorker(ctx context.Context, texts []string) (*WorkerResponse, *apiError
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&detail)
 		if resp.StatusCode == http.StatusServiceUnavailable && detail.Detail == "deadline_exceeded" {
-			return nil, deadlineError("worker")
+			return nil, deadlineError(lane, "worker")
 		}
 		return nil, &apiError{http.StatusBadGateway, "worker_error",
 			fmt.Sprintf("worker returned status %d", resp.StatusCode)}
@@ -262,7 +263,7 @@ func callWorker(ctx context.Context, texts []string) (*WorkerResponse, *apiError
 	var worker WorkerResponse
 	if err := json.NewDecoder(resp.Body).Decode(&worker); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, deadlineError("waiting_for_worker")
+			return nil, deadlineError(lane, "waiting_for_worker")
 		}
 		return nil, &apiError{http.StatusBadGateway, "worker_error", "invalid response from worker"}
 	}
@@ -290,7 +291,11 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 	if apiErr == nil {
 		apiErr = validateTexts(request.Texts)
 	}
-	budget, deadlineErr := resolveDeadline(request.DeadlineMS)
+	lane, laneErr := resolveLane(request.Lane)
+	if apiErr == nil {
+		apiErr = laneErr
+	}
+	budget, deadlineErr := resolveDeadline(lane, request.DeadlineMS)
 	if apiErr == nil {
 		apiErr = deadlineErr
 	}
@@ -302,7 +307,7 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 
-	result, apiErr := embedTexts(ctx, model, request.Texts)
+	result, apiErr := embedTexts(ctx, model, lane, request.Texts)
 	if apiErr != nil {
 		writeAPIError(w, *apiErr)
 		return
@@ -340,7 +345,7 @@ func inferenceHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), defaultDeadline)
 	defer cancel()
 
-	result, apiErr := embedTexts(ctx, defaultModel, texts)
+	result, apiErr := embedTexts(ctx, defaultModel, laneInteractive, texts)
 	if apiErr != nil {
 		writeAPIError(w, *apiErr)
 		return

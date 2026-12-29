@@ -94,10 +94,10 @@ func TestInferenceHandlerRejectsWhenAdmissionFull(t *testing.T) {
 	initAdmission()
 	initHTTP()
 
-	if !tryAcquireAdmission(1) { // occupy the only slot
+	if !tryAcquireAdmission(laneInteractive, 1) { // occupy the only slot
 		t.Fatal("could not take the only admission slot")
 	}
-	defer releaseAdmission(1)
+	defer releaseAdmission(laneInteractive, 1)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/inference", strings.NewReader(`{"text":"pump"}`))
 	rec := httptest.NewRecorder()

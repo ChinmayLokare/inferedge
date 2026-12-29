@@ -1,6 +1,7 @@
 """Deadline parsing and expiry, with fixed made-up clocks."""
 
 import pytest
+
 from deadline import ewma, expired, parse_deadline, will_miss
 
 

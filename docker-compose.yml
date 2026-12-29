@@ -5,22 +5,38 @@ services:
       - "${REDIS_PORT:-6379}:6379"
 
   worker:
+    # IMAGE_TAG picks a tagged build for A/B runs (default: the local build).
+    image: inferedge-worker:${IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: worker/Dockerfile
+    # Same limits as deploy/k8s/worker.yaml, so compose and Kubernetes
+    # benchmarks give the worker the same CPU.
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 2g
     ports:
       - "${WORKER_PORT:-8000}:8000"
     environment:
       MAX_BATCH_SIZE: ${MAX_BATCH_SIZE:-16}
       MAX_WAIT_MS: ${MAX_WAIT_MS:-10}
+      BULK_EVERY_N: ${BULK_EVERY_N:-4}
       BATCHING_ENABLED: ${BATCHING_ENABLED:-true}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     depends_on:
       - redis
 
   gateway:
+    image: inferedge-gateway:${IMAGE_TAG:-local}
     build:
       context: ./gateway
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256m
     ports:
       - "${GATEWAY_PORT:-8080}:8080"
     environment:
@@ -30,6 +46,8 @@ services:
       CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-3600}
       INTERACTIVE_CAPACITY_RPS: ${INTERACTIVE_CAPACITY_RPS:-19.9}
       ADMISSION_LATENCY_TARGET_MS: ${ADMISSION_LATENCY_TARGET_MS:-200}
+      BULK_DEFAULT_DEADLINE_MS: ${BULK_DEFAULT_DEADLINE_MS:-30000}
+      BULK_ADMISSION_LIMIT: ${BULK_ADMISSION_LIMIT:-64}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
       MAX_TEXTS: ${MAX_TEXTS:-64}
       MAX_TEXT_BYTES: ${MAX_TEXT_BYTES:-8192}

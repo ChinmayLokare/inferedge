@@ -220,10 +220,10 @@ func TestCacheHitsBypassFullAdmissionRedis(t *testing.T) {
 		t.Fatalf("warm-up call: %d %s", rec.Code, rec.Body.String())
 	}
 
-	if !tryAcquireAdmission(1) { // admission is now full
+	if !tryAcquireAdmission(laneInteractive, 1) { // admission is now full
 		t.Fatal("could not fill admission")
 	}
-	defer releaseAdmission(1)
+	defer releaseAdmission(laneInteractive, 1)
 
 	hit := postJSON(embedHandler, "/v1/embed", `{"texts":["`+text+`"]}`)
 	if hit.Code != http.StatusOK {

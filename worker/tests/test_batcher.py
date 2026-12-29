@@ -2,9 +2,9 @@ import asyncio
 import time
 
 import pytest
-from deadline import DeadlineExceeded
 
 from batcher import DynamicBatcher
+from deadline import DeadlineExceeded
 from tests.conftest import FakeModel
 
 

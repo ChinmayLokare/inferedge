@@ -34,7 +34,7 @@ func slowWorker(t *testing.T, delay time.Duration, status int, body string) (*ht
 }
 
 func dropped(stage string) float64 {
-	return testutil.ToFloat64(deadlineDroppedTotal.WithLabelValues(lane, stage))
+	return testutil.ToFloat64(deadlineDroppedTotal.WithLabelValues(laneInteractive, stage))
 }
 
 func intPtr(v int) *int { return &v }
@@ -55,7 +55,7 @@ func TestResolveDeadline(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := resolveDeadline(tt.in)
+			got, err := resolveDeadline(laneInteractive, tt.in)
 			if tt.wantCode == "" && (err != nil || got != tt.want) {
 				t.Errorf("got %v, %+v; want %v", got, err, tt.want)
 			}

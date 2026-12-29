@@ -43,7 +43,14 @@ NAMESPACE = "inferedge"
 WORKER_DEPLOYMENT = "worker"
 CONFIGMAP = "inferedge-config"
 
-RATES = [10, 50, 100]
+# BENCH_RATES (e.g. "10") and BENCH_MODES (any of no_batching, batching,
+# cache) run a subset, e.g. to bisect one setting across many builds. A
+# subset is not a full benchmark: the summary only covers what ran.
+RATES = [int(r) for r in os.getenv("BENCH_RATES", "10,50,100").split(",") if r.strip()]
+ALL_MODES = ("no_batching", "batching", "cache")
+MODES = [m.strip() for m in os.getenv("BENCH_MODES", ",".join(ALL_MODES)).split(",") if m.strip()]
+if unknown := set(MODES) - set(ALL_MODES):
+    raise SystemExit(f"BENCH_MODES: unknown {sorted(unknown)}; use {', '.join(ALL_MODES)}")
 
 # Keep this relatively short for the portfolio benchmark.
 TEST_DURATION_SECONDS = 20
@@ -1104,7 +1111,7 @@ def save_machine_info() -> None:
         platform_line,
         f"python: {platform.python_version()}, aiohttp {aiohttp.__version__}",
         f"target: {TARGET_URL}",
-        f"rates: {RATES}, duration per run: {TEST_DURATION_SECONDS} s, "
+        f"rates: {RATES}, modes: {MODES}, duration per run: {TEST_DURATION_SECONDS} s, "
         f"client timeout: {REQUEST_TIMEOUT_SECONDS} s",
         f"config at start: {config}",
         f"worker resources: {worker_resources}",
@@ -1191,9 +1198,9 @@ async def main():
         # Phase 1: ONNX without dynamic batching
         # ----------------------------------------------------
 
-        set_batching(False)
-
-        for rate in RATES:
+        for rate in RATES if "no_batching" in MODES else []:
+            if not CONFIG_CHANGED:
+                set_batching(False)
             result = await benchmark_configuration(
                 session=session,
                 mode="onnx_no_batching",
@@ -1207,9 +1214,10 @@ async def main():
         # Phase 2: ONNX with dynamic batching
         # ----------------------------------------------------
 
-        set_batching(True)
+        if CONFIG_CHANGED and "batching" in MODES:
+            set_batching(True)
 
-        for rate in RATES:
+        for rate in RATES if "batching" in MODES else []:
             result = await benchmark_configuration(
                 session=session,
                 mode="onnx_dynamic_batching",
@@ -1223,33 +1231,34 @@ async def main():
         # Phase 3: Redis cache workload
         # ----------------------------------------------------
 
-        print(
-            "\n"
-            "============================================================\n"
-            " Running Redis cache workload\n"
-            "============================================================"
-        )
+        if "cache" in MODES:
+            print(
+                "\n"
+                "============================================================\n"
+                " Running Redis cache workload\n"
+                "============================================================"
+            )
 
-        await wait_until_drained(session)
+            await wait_until_drained(session)
 
-        flush_redis()
+            flush_redis()
 
-        request_results, elapsed = await run_cache_test(
-            session,
-            target_rps=50,
-        )
+            request_results, elapsed = await run_cache_test(
+                session,
+                target_rps=50,
+            )
 
-        cache_result = build_result(
-            mode="cache_heavy",
-            target_rps=50,
-            request_results=request_results,
-            duration_seconds=elapsed,
-            average_batch_size=None,
-        )
+            cache_result = build_result(
+                mode="cache_heavy",
+                target_rps=50,
+                request_results=request_results,
+                duration_seconds=elapsed,
+                average_batch_size=None,
+            )
 
-        results.append(cache_result)
+            results.append(cache_result)
 
-        print_result(cache_result)
+            print_result(cache_result)
 
     # --------------------------------------------------------
     # Save artifacts

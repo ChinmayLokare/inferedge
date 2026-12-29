@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 func requireRedis(t *testing.T) {
@@ -116,6 +118,12 @@ func TestCacheIgnoresOtherModelVersionRedis(t *testing.T) {
 func TestJobCreateAndGetRedis(t *testing.T) {
 	requireRedis(t)
 	ctx := context.Background()
+	t.Setenv("DEFAULT_MODEL", "test-model")
+	initHTTP()
+	// A private stream: a worker running against this Redis must not take the job.
+	oldStream := jobStream
+	jobStream = "jobs:stream:test:" + newRequestID()
+	t.Cleanup(func() { redisClient.Del(ctx, jobStream); jobStream = oldStream })
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/jobs", strings.NewReader(`{"text":"pump pressure"}`))
 	rec := httptest.NewRecorder()
@@ -129,22 +137,50 @@ func TestJobCreateAndGetRedis(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.JobID == "" {
 		t.Fatalf("bad create response %s: %v", rec.Body.String(), err)
 	}
+	id := created.JobID
+
+	// Find our stream entry, and remove everything so no running worker picks it up.
+	entries, _ := redisClient.XRange(ctx, jobStream, "-", "+").Result()
+	var entry *redis.XMessage
+	for i := range entries {
+		if entries[i].Values["job_id"] == id {
+			entry = &entries[i]
+		}
+	}
 	t.Cleanup(func() {
-		redisClient.Del(ctx, "job:"+created.JobID)
-		// Remove our queue entry so a running worker does not pick it up.
-		redisClient.LRem(ctx, "jobs:queue", 0, `{"job_id":"`+created.JobID+`","text":"pump pressure"}`)
+		redisClient.Del(ctx, jobKey(id), jobPayload+id)
+		if entry != nil {
+			redisClient.XDel(ctx, jobStream, entry.ID)
+		}
 	})
 
-	get := httptest.NewRequest(http.MethodGet, "/v1/jobs/"+created.JobID, nil)
-	rec = httptest.NewRecorder()
-	getJobHandler(rec, get)
-
-	var status JobStatusResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
-		t.Fatalf("bad status response: %v", err)
+	if entry == nil || entry.Values["payload_key"] != jobPayload+id || entry.Values["model"] != "test-model" {
+		t.Fatalf("stream entry = %+v, want job_id, model and payload_key", entry)
 	}
-	if rec.Code != http.StatusOK || status.Status != "queued" {
-		t.Errorf("get: code=%d status=%q, want 200 queued", rec.Code, status.Status)
+	if payload := redisClient.Get(ctx, jobPayload+id).Val(); payload != `["pump pressure"]` {
+		t.Errorf("payload = %q, want the texts as JSON", payload)
+	}
+	if ttl := redisClient.TTL(ctx, jobKey(id)).Val(); ttl <= 23*time.Hour {
+		t.Errorf("job TTL = %v, want about 24 h", ttl)
+	}
+
+	status := getJob(t, id)
+	if status.Status != "queued" || status.Attempts != 0 || status.Result != nil {
+		t.Errorf("new job = %+v, want queued, 0 attempts, no result", status)
+	}
+
+	// What the worker writes when it finishes.
+	redisClient.HSet(ctx, jobKey(id), "status", "completed", "attempts", 1, "result", `{"embeddings":[[0.5,-0.25]]}`)
+	status = getJob(t, id)
+	var result struct {
+		Embeddings [][]float64 `json:"embeddings"`
+		Embedding  []float64   `json:"embedding"`
+	}
+	if err := json.Unmarshal(status.Result, &result); err != nil {
+		t.Fatalf("result %s: %v", status.Result, err)
+	}
+	if status.Status != "completed" || status.Attempts != 1 || len(result.Embeddings) != 1 || result.Embedding[1] != -0.25 {
+		t.Errorf("completed job = %+v / %+v, want embeddings and the v1 embedding", status, result)
 	}
 
 	missing := httptest.NewRequest(http.MethodGet, "/v1/jobs/does-not-exist", nil)
@@ -153,6 +189,17 @@ func TestJobCreateAndGetRedis(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unknown job: code=%d, want 404", rec.Code)
 	}
+}
+
+func getJob(t *testing.T, id string) JobStatusResponse {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	getJobHandler(rec, httptest.NewRequest(http.MethodGet, "/v1/jobs/"+id, nil))
+	var status JobStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("get job: %d %s", rec.Code, rec.Body.String())
+	}
+	return status
 }
 
 func TestEmbedMixedHitsAndMissesRedis(t *testing.T) {

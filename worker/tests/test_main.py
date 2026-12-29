@@ -121,8 +121,9 @@ class FakeJobProcessor:
 
     instances: list["FakeJobProcessor"] = []
 
-    def __init__(self, model):
+    def __init__(self, model, batcher=None):
         self.model = model
+        self.batcher = batcher
         self.started = False
         self.stopped = False
         self._task = None

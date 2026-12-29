@@ -92,7 +92,8 @@ async def startup_event():
             flush=True,
         )
 
-    job_processor = JobProcessor(model)
+    # Jobs go through the batcher's bulk lane when batching is on.
+    job_processor = JobProcessor(model, batcher=batcher)
     await job_processor.start()
 
     print(

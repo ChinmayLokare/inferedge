@@ -21,6 +21,9 @@ data:
   BULK_EVERY_N: "4"
   BULK_DEFAULT_DEADLINE_MS: "30000"
   BULK_ADMISSION_LIMIT: "64"
+  # Jobs (M1 step 8): reclaim a job left unacknowledged this long; attempts before jobs:dead
+  JOB_CLAIM_IDLE_MS: "30000"
+  JOB_MAX_ATTEMPTS: "3"
   MAX_BODY_BYTES: "1048576"
   MAX_TEXTS: "64"
   MAX_TEXT_BYTES: "8192"

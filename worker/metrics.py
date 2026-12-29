@@ -55,3 +55,19 @@ LANE_BATCH_SIZE = Histogram(
     ["model", "lane"],
     buckets=(1, 2, 4, 8, 12, 16, 32, 64),
 )
+
+# New in M1 step 8 (jobs on Redis Streams).
+JOBS_PENDING = Gauge(
+    "inferedge_jobs_pending",
+    "Job messages delivered to a worker and not yet acknowledged",
+)
+
+JOBS_COMPLETED_TOTAL = Counter(
+    "inferedge_jobs_completed_total",
+    "Jobs whose result was written and acknowledged",
+)
+
+JOBS_DEAD_TOTAL = Counter(
+    "inferedge_jobs_dead_total",
+    "Jobs moved to jobs:dead after max attempts or a missing payload",
+)

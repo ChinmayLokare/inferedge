@@ -74,6 +74,7 @@
 - **Cause:** the worker only dropped a request whose deadline had already passed when inference would start. Under overload, queue wait plus a batch's inference time exceeds 500 ms, so almost every request it computed finished after the gateway had given up: all of the work, none of the value. Without batching it was worse: every request ran at once in its own thread and all of them missed the deadline together.
 - **Lesson:** a deadline bounds how long a client waits; it doesn't stop the server from doing useless work. You need admission (limit what is in flight to what can finish in time) alongside it.
 - **Fix:** step 6.
+- **Result (step 6, on Docker Compose):** at 50 RPS with batching, successful requests per second went from 1.1 [1.0 to 3.3] back to 30.8 [30.1 to 32.3], with a p95 of 175 ms for admitted requests; at 100 RPS from 0.1 to 31.4 ([bench/reports/m1-step6-capacity-admission.md](../bench/reports/m1-step6-capacity-admission.md)).
 
 ### Problem 13: Measuring capacity on a laptop that was out of memory 📏 (open)
 - **Symptom:** three rate sweeps on the same code gave capacities of 19.9, 15.0 and 24.9 RPS. Single rates jumped between about 200 ms and several seconds p95 from sweep to sweep, and `make check` took over 10 minutes instead of under 2.
@@ -94,3 +95,8 @@
 - **Fix:** benchmarks run on Docker Compose with the same images and the same CPU and memory limits as the manifests (`BENCH_PLATFORM=compose`, [bench/ab_compose.sh](../bench/ab_compose.sh)). Kubernetes is switched off in Docker Desktop while benchmarking, and `%USERPROFILE%\.wslconfig` caps the VM at 3 GB and returns unused memory to Windows. Every comparison is still A/B on the same platform at the same time.
 - **Result:** the VM went from about 3.8 GB to about 1.1 GB, and free host memory at the start of runs from about 100 MB to about 700 MB, with paging near zero when idle.
 - **Trade-off:** compose has no ingress and no kube-proxy, so absolute numbers aren't comparable with the Kubernetes baseline. The M1 gate re-runs v1's images on compose next to the final build instead of reusing `baseline-v1.md`.
+
+### Problem 16: Lanes may have cost a little throughput (open)
+- **Symptom:** in the alternating runs, step 7 at 50 RPS with batching had 28.0 [27.6 to 28.5] successful requests per second against step 6's 30.8 [30.1 to 32.3], and a p95 of 236 ms against 175 ms ([bench/reports/m1-step7-lanes.md](../bench/reports/m1-step7-lanes.md)).
+- **Why it isn't settled:** the no-batching path, which step 7 didn't change, moved about 15 to 20% the other way between the same arms, so a gap this size can come from the machine alone.
+- **Next:** re-measured at the M1 gate; if it holds, profile the batcher loop (a timed `asyncio.wait_for` per wait and an event instead of `asyncio.Queue`).

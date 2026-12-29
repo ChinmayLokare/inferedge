@@ -1,0 +1,18 @@
+date: 2026-12-29T15:58:04-05:00
+commit: 3420425 (deployed images; set by BENCH_DEPLOYED_COMMIT)
+harness commit: 1056911c7bf97a8b8aa9d219e6373ca9e7b2448d
+branch: m1-lanes
+uncommitted changes to tracked files: no
+os: Windows-11-10.0.26300-SP0
+cpu: Intel(R) Core(TM) i5-9300HF CPU @ 2.40GHz
+logical cpus (host): 8
+ram (host): 7.9 GiB
+docker desktop vm: 8 CPUs, 3121373184 bytes memory, server 28.0.4
+platform: docker compose (no Kubernetes)
+python: 3.12.16, aiohttp 3.14.5
+target: http://localhost:18080/v1/inference
+rates: [10, 50, 100], duration per run: 20 s, client timeout: 15 s
+config at start: {"ADMISSION_LATENCY_TARGET_MS": "200", "BATCHING_ENABLED": "true", "BULK_ADMISSION_LIMIT": "64", "BULK_DEFAULT_DEADLINE_MS": "30000", "BULK_EVERY_N": "4", "CACHE_ENABLED": "true", "CACHE_TTL_SECONDS": "3600", "DEFAULT_DEADLINE_MS": "500", "DEFAULT_MODEL": "minilm-l6-v2", "INTERACTIVE_CAPACITY_RPS": "19.9", "JOB_CLAIM_IDLE_MS": "30000", "JOB_MAX_ATTEMPTS": "3", "MAX_BATCH_SIZE": "16", "MAX_BODY_BYTES": "1048576", "MAX_DEADLINE_MS": "30000", "MAX_TEXTS": "64", "MAX_TEXT_BYTES": "8192", "MAX_WAIT_MS": "10", "MIN_FORWARD_MS": "10", "REDIS_URL": "redis://redis:6379", "WORKER_MAX_IDLE_CONNS": "256", "WORKER_URL": "http://worker:8000", "images": {"gateway": "inferedge-gateway:step6", "worker": "inferedge-worker:step6"}}
+worker resources: {"cpus": 1.5, "memory": "2147483648"}
+host memory at start: 1341 MB available, 178 pages/s
+host memory at end: 785 MB available, 6733 pages/s

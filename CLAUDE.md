@@ -71,8 +71,8 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 
 | Milestone | Status |
 |---|---|
-| M0 Baseline and skeleton | ✅ done 2026-12-27 on `m0-baseline` (CI green; not yet merged to `main`) |
-| M1 Fix and measure | ✅ done 2026-12-29 (11 step branches `m1-hygiene` to `m1-gate`, pushed; not yet merged to `main`) |
+| M0 Baseline and skeleton | ✅ done 2026-12-27; merged to `main` 2026-12-29 |
+| M1 Fix and measure | ✅ done 2026-12-29; merged to `main` 2026-12-29 (fast-forward through the 11 step branches) |
 | M2 to M6 | not started |
 
 - **Deployed:** the M1 build on Docker Compose (benchmarks; ADR-0010). Kubernetes manifests are up to date but Kubernetes is switched off in Docker Desktop to save memory; turn it on and run `make deploy` to use them.

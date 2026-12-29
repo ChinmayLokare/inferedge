@@ -9,3 +9,8 @@ pydantic==2.14.4
 transformers==5.27.1
 tokenizers==0.23.3
 onnxruntime==1.32.0
+# Tracing (M1 step 9); only active when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
+opentelemetry-instrumentation-fastapi==0.67b2

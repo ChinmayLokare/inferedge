@@ -18,6 +18,7 @@ from deadline import DeadlineExceeded, expired, parse_deadline
 from jobs import JobProcessor
 from metrics import DEADLINE_DROPPED_TOTAL
 from model import EmbeddingModel
+from tracing import init_tracing, span
 
 
 class InferenceRequest(BaseModel):
@@ -128,6 +129,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Continues the gateway's trace for /infer when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+init_tracing(app)
+
 
 @app.get("/healthz")
 async def health():
@@ -183,7 +187,14 @@ async def infer(
         raise HTTPException(status_code=400, detail=f"bad X-Deadline-Unix-Ms: {exc}") from exc
 
     try:
-        results = await _infer_texts(cleaned_texts, deadline, request.lane)
+        with span(
+            "embed", **{"inferedge.lane": request.lane, "inferedge.texts": len(cleaned_texts)}
+        ) as current:
+            results = await _infer_texts(cleaned_texts, deadline, request.lane)
+            if results:
+                current.set_attribute("inferedge.batch_size", results[0]["batch_size"])
+                current.set_attribute("inferedge.queue_wait_ms", results[0]["queue_wait_ms"])
+                current.set_attribute("inferedge.inference_ms", results[0]["inference_ms"])
     except DeadlineExceeded as exc:
         # The gateway maps this 503 to its own deadline_exceeded error.
         raise HTTPException(status_code=503, detail="deadline_exceeded") from exc

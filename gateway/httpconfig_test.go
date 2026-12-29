@@ -41,9 +41,9 @@ func TestInitHTTPConfig(t *testing.T) {
 	if maxBodyBytes != 2048 {
 		t.Errorf("maxBodyBytes = %d, want 2048", maxBodyBytes)
 	}
-	transport, ok := workerClient.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("transport is %T, want *http.Transport", workerClient.Transport)
+	transport := workerTransport
+	if transport == nil {
+		t.Fatal("workerTransport not set")
 	}
 	if transport.MaxIdleConnsPerHost != 33 {
 		t.Errorf("MaxIdleConnsPerHost = %d, want 33", transport.MaxIdleConnsPerHost)

@@ -26,6 +26,9 @@ services:
       BULK_DEFAULT_DEADLINE_MS: ${BULK_DEFAULT_DEADLINE_MS:-30000}
       JOB_CLAIM_IDLE_MS: ${JOB_CLAIM_IDLE_MS:-30000}
       JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-3}
+      # Tracing (M1 step 9); empty endpoint turns it off.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://jaeger:4318}
+      TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-1.0}
       BATCHING_ENABLED: ${BATCHING_ENABLED:-true}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     depends_on:
@@ -59,9 +62,22 @@ services:
       MAX_DEADLINE_MS: ${MAX_DEADLINE_MS:-30000}
       MIN_FORWARD_MS: ${MIN_FORWARD_MS:-10}
       WORKER_MAX_IDLE_CONNS: ${WORKER_MAX_IDLE_CONNS:-256}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://jaeger:4318}
+      TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-1.0}
     depends_on:
       - worker
       - redis
+
+  # Jaeger all-in-one (decision 2026-12-27): OTLP on 4318, UI on 16686.
+  # Traces live in memory and are lost on restart.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "${JAEGER_UI_PORT:-16686}:16686"
+    deploy:
+      resources:
+        limits:
+          memory: 256m
 
   prometheus:
     image: prom/prometheus:v3.17.0

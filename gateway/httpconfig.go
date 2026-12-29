@@ -22,6 +22,10 @@ var (
 	// workerClient is shared by all requests so TCP connections to the
 	// worker are reused. v1 built a new client per request.
 	workerClient *http.Client
+
+	// workerTransport is the pool under workerClient (which wraps it to add
+	// trace headers).
+	workerTransport *http.Transport
 )
 
 // envInt returns the positive integer in the named variable, or fallback.
@@ -55,8 +59,9 @@ func initHTTP() {
 	// timeout is only a backstop a little above the longest deadline.
 	workerClient = &http.Client{
 		Timeout:   maxDeadline + time.Second,
-		Transport: transport,
+		Transport: tracedTransport(transport),
 	}
+	workerTransport = transport
 }
 
 // errBodyTooLarge is returned by decodeJSONBody when the body exceeds maxBodyBytes.

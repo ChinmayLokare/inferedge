@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 )
@@ -17,56 +18,30 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
+	shutdownTracing := initTracing(context.Background())
+	defer func() { _ = shutdownTracing(context.Background()) }()
+
 	initRedis()
 	initAdmission()
 	initHTTP()
 	initMetrics()
 
-	http.HandleFunc(
-		"/v1/embed",
-		metricsMiddleware(
-			"/v1/embed",
-			embedHandler,
-		),
-	)
+	// Traced routes get a server span each; /healthz and /metrics don't.
+	routes := []struct {
+		pattern, name string
+		handler       http.HandlerFunc
+	}{
+		{"/v1/embed", "/v1/embed", embedHandler},
+		{"/v1/inference", "/v1/inference", inferenceHandler}, // v1 alias until M2 (design.md 7.1)
+		{"/v1/jobs", "/v1/jobs", createJobHandler},
+		{"/v1/jobs/", "/v1/jobs/{id}", getJobHandler},
+	}
+	for _, route := range routes {
+		http.Handle(route.pattern, traced(route.name, metricsMiddleware(route.name, route.handler)))
+	}
 
-	// v1 alias, kept until M2 is finished (design.md section 7.1).
-	http.HandleFunc(
-		"/v1/inference",
-		metricsMiddleware(
-			"/v1/inference",
-			inferenceHandler,
-		),
-	)
-
-	http.HandleFunc(
-		"/v1/jobs",
-		metricsMiddleware(
-			"/v1/jobs",
-			createJobHandler,
-		),
-	)
-
-	http.HandleFunc(
-		"/v1/jobs/",
-		metricsMiddleware(
-			"/v1/jobs/{id}",
-			getJobHandler,
-		),
-	)
-
-	http.HandleFunc(
-		"/healthz",
-		metricsMiddleware(
-			"/healthz",
-			healthHandler,
-		),
-	)
-
-	http.HandleFunc(
-		"/metrics",
-		metricsHandler,
-	)
+	http.HandleFunc("/healthz", metricsMiddleware("/healthz", healthHandler))
+	http.HandleFunc("/metrics", metricsHandler)
 
 	fmt.Println("InferEdge gateway running on :8080")
 

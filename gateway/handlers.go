@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // cacheWriteTimeout bounds a cache write that runs after the request's
@@ -172,6 +174,9 @@ func embedTexts(ctx context.Context, model, lane string, texts []string) (*embed
 		return nil, deadlineError(lane, "before_send")
 	}
 
+	annotate(ctx, attribute.String("inferedge.lane", lane), attribute.Int("inferedge.texts", len(texts)),
+		attribute.Int("inferedge.cache_misses", len(missIdx)))
+
 	// Admission counts only the texts the worker will compute.
 	if !tryAcquireAdmission(lane, len(missIdx)) {
 		return nil, rejectCapacity(lane)
@@ -314,7 +319,7 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, EmbedResponse{
-		RequestID:  newRequestID(),
+		RequestID:  requestIDFrom(r.Context()),
 		Model:      ModelRef{Name: result.Model.Name, Version: result.Model.Version},
 		Embeddings: result.Embeddings,
 		CacheHits:  result.CacheHits,
@@ -353,7 +358,7 @@ func inferenceHandler(w http.ResponseWriter, r *http.Request) {
 
 	// A hit ran no inference, so inference_ms is 0.
 	writeJSON(w, http.StatusOK, InferenceResponse{
-		RequestID:   newRequestID(),
+		RequestID:   requestIDFrom(r.Context()),
 		Embedding:   result.Embeddings[0],
 		InferenceMS: result.Timing.InferenceMS,
 		CacheHit:    result.CacheHits[0],

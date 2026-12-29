@@ -73,7 +73,8 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 |---|---|
 | M0 Baseline and skeleton | ✅ done 2026-12-27; merged to `main` 2026-12-29 |
 | M1 Fix and measure | ✅ done 2026-12-29; merged to `main` 2026-12-29 (fast-forward through the 11 step branches) |
-| M2 to M6 | not started |
+| M2 Adaptive platform | 🚧 in progress (step 1 `m2-recheck`) |
+| M3 to M6 | not started |
 
 - **Deployed:** the M1 build on Docker Compose (benchmarks; ADR-0010). Kubernetes manifests are up to date but Kubernetes is switched off in Docker Desktop to save memory; turn it on and run `make deploy` to use them.
 - **M1 gate:** [bench/reports/m1-gate.md](bench/reports/m1-gate.md), v1 vs final alternating on compose, 2026-12-29.
@@ -89,6 +90,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-27: tracing backend is Jaeger all-in-one (one local pod, lowest memory).
 - 2026-12-28: standing approval to push each `m1-*` step branch during M1.
 - 2026-12-29: benchmarks run on Docker Compose with alternating builds (ADR-0010); Kubernetes off in Docker Desktop, `%USERPROFILE%\.wslconfig` caps the WSL VM at 3 GB.
+- 2026-12-29: M2 plan approved (12 steps, design.md section 15). Kubernetes moves to k3d (lighter control plane, Traefik ingress); Argo CD in core mode; the small LLM is chosen by measurement.
 - 2026-12-29: admission capacity `INTERACTIVE_CAPACITY_RPS` 19.9 (median of 3 sweeps), limit 4 texts; trace sample ratio 0.1 (1.0 cost 10–20% under overload).
 
 ## 5. Commands

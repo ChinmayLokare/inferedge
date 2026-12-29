@@ -100,3 +100,13 @@
 - **Symptom:** in the alternating runs, step 7 at 50 RPS with batching had 28.0 [27.6 to 28.5] successful requests per second against step 6's 30.8 [30.1 to 32.3], and a p95 of 236 ms against 175 ms ([bench/reports/m1-step7-lanes.md](../bench/reports/m1-step7-lanes.md)).
 - **Why it isn't settled:** the no-batching path, which step 7 didn't change, moved about 15 to 20% the other way between the same arms, so a gap this size can come from the machine alone.
 - **Next:** re-measured at the M1 gate; if it holds, profile the batcher loop (a timed `asyncio.wait_for` per wait and an event instead of `asyncio.Queue`).
+
+### Problem 17: A test raced a real worker for its own job 🏁
+- **Symptom:** after step 8, the gateway's job integration test failed with `status running, attempts 1` where it expected a fresh `queued` job.
+- **Cause:** the test ran against the Compose Redis, and the real worker was reading the same `jobs:stream`. It took the test's job within milliseconds.
+- **Fix:** the stream name is a variable, and the test writes to its own `jobs:stream:test:<id>`, which no worker reads.
+- **Lesson:** an integration test that shares infrastructure with a running system must not share its queues.
+
+### Result: the job kill test passed 10 out of 10 💪
+- **What:** kill the worker while a job is running, start it again, and check that every job still completes ([bench/reports/m1-step8-jobs.md](../bench/reports/m1-step8-jobs.md)).
+- **Result:** 10 of 10 passed; in each, exactly one job needed a second attempt, and all 8 finished 6.7 to 12.9 s after the kill (5 s reclaim time).

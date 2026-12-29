@@ -258,6 +258,8 @@ stateDiagram-v2
 - **Writes are idempotent by `job_id`,** so a job processed twice gives the same stored result.
 - **Jobs go through the batcher** in the `bulk` lane.
 
+**Built in M1 step 8,** with these choices: one transaction (MULTI) writes payload, hash and stream entry; each worker process is a new consumer, so a restarted worker's old messages are reclaimed by `XAUTOCLAIM` after `JOB_CLAIM_IDLE_MS` (30 s); a failed attempt stays pending, so the same idle time is the retry backoff; `JOB_MAX_ATTEMPTS` = 3; the result is stored in the job hash, not a separate `result_key`. Not built yet: stream trimming and removing old consumers from the group. `tenant` waits for API keys.
+
 ### 7.7 Multi-model serving
 
 A model registry file (`models/registry.yaml`) lists each model with its:

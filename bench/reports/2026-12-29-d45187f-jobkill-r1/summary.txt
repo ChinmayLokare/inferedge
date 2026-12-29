@@ -1,0 +1,14 @@
+Job kill test: 10 iterations, 8 jobs x 32 texts
+
+iteration 1: PASS: all 8 completed 12.3 s after the kill; attempts [2, 1, 1, 1, 1, 1, 1, 1]
+iteration 2: PASS: all 8 completed 8.6 s after the kill; attempts [1, 2, 1, 1, 1, 1, 1, 1]
+iteration 3: PASS: all 8 completed 7.7 s after the kill; attempts [1, 2, 1, 1, 1, 1, 1, 1]
+iteration 4: PASS: all 8 completed 9.1 s after the kill; attempts [2, 1, 1, 1, 1, 1, 1, 1]
+iteration 5: PASS: all 8 completed 10.9 s after the kill; attempts [1, 2, 1, 1, 1, 1, 1, 1]
+iteration 6: PASS: all 8 completed 12.9 s after the kill; attempts [2, 1, 1, 1, 1, 1, 1, 1]
+iteration 7: PASS: all 8 completed 7.7 s after the kill; attempts [1, 2, 1, 1, 1, 1, 1, 1]
+iteration 8: PASS: all 8 completed 8.3 s after the kill; attempts [1, 2, 1, 1, 1, 1, 1, 1]
+iteration 9: PASS: all 8 completed 6.7 s after the kill; attempts [1, 2, 1, 1, 1, 1, 1, 1]
+iteration 10: PASS: all 8 completed 8.2 s after the kill; attempts [1, 2, 1, 1, 1, 1, 1, 1]
+
+passed 10 of 10

@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-29 (M1 step 7, branch `m1-lanes`).
+Last checked against the code: 2026-12-29 (M1 step 8, branch `m1-streams-jobs`).
 
 ## 1. Services and their dependencies
 
@@ -11,8 +11,8 @@ flowchart LR
     client["Client / bench/benchmark.py"] -->|HTTP| ingress["NGINX Ingress<br/>inferedge.local"]
     ingress --> gw["gateway (Go)<br/>:8080"]
     gw -->|"POST /infer (JSON)"| wk["worker (Python, FastAPI)<br/>:8000"]
-    gw -->|"cache:*, job:*, RPUSH jobs:queue"| redis[("Redis 7.4")]
-    wk -->|"BLPOP jobs:queue, job:*"| redis
+    gw -->|"cache:*, job:*, XADD jobs:stream"| redis[("Redis 7.4")]
+    wk -->|"XREADGROUP / XAUTOCLAIM jobs:stream, XACK, job:*"| redis
     prom["Prometheus 3.17"] -->|scrape /metrics| gw
     prom -->|scrape /metrics| wk
     wk --> onnx["minilm.onnx + tokenizer<br/>(baked into the image by make model)"]
@@ -44,7 +44,7 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 | [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
 | [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
 | [handlers.go](../gateway/handlers.go) | `embedHandler`, `inferenceHandler` (v1 alias), `embedTexts` (shared core), `validateTexts`, `resolveModel`, `callWorker`, `admit` | `EmbedRequest`, `EmbedResponse`, `ModelRef`, `Timing`, `InferenceRequest`, `InferenceResponse`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `embedResult`; limits `maxTexts` (`MAX_TEXTS`, 64), `maxTextBytes` (`MAX_TEXT_BYTES`, 8 KiB), `defaultModel` (`DEFAULT_MODEL`) |
-| [jobs.go](../gateway/jobs.go) | `createJobHandler`, `getJobHandler`, `newRequestID` | `JobRequest`, `JobCreateResponse`, `JobStatusResponse`, `QueueJob` |
+| [jobs.go](../gateway/jobs.go) | `createJobHandler` (one MULTI: payload, hash, XADD), `getJobHandler`, `withV1Embedding`, `newRequestID`, `jobKey` | `JobRequest` (`texts` or v1 `text`, `model`), `JobCreateResponse`, `JobStatusResponse` (`status`, `attempts`, `result`, `error`), `jobStream` |
 | [metrics.go](../gateway/metrics.go) | `initMetrics`, `metricsMiddleware`, `metricsHandler` | `statusRecorder`, metric vars (section 4) |
 
 ### worker/ (Python 3.12)
@@ -103,7 +103,7 @@ classDiagram
 | [model.py](../worker/model.py) | `EmbeddingModel` (loads the registry entry `MODEL_NAME`, verifies checksums, loads tokenizer from a local folder), `REGISTRY_PATH`, `MODEL_NAME` |
 | [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
 | [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline, lane)`; one deque per lane; `pick_lane` chooses interactive first and bulk every `BULK_EVERY_N`-th batch when both wait; lanes never share a batch, and an interactive arrival ends a filling bulk batch; expired items are dropped on arrival, when taken from a queue, and once more before inference, together with items that can't finish within `expected_inference_seconds` while other work waits), `BatchItem` (with `deadline`, `lane`), `drop_expired`, `pick_lane`, `INTERACTIVE`, `BULK` |
-| [jobs.py](../worker/jobs.py) | `JobProcessor` |
+| [jobs.py](../worker/jobs.py) | `JobProcessor` (`ensure_group`, `read_once` (XREADGROUP), `reap_once` (XAUTOCLAIM after `JOB_CLAIM_IDLE_MS`), `handle` (count attempt, skip if completed, embed, write, then XACK; bury at `JOB_MAX_ATTEMPTS`), `embed` (batcher bulk lane)); `STREAM`, `DEAD_STREAM`, `GROUP` |
 | [metrics.py](../worker/metrics.py) | Prometheus metric objects (section 4) |
 | [tests/](../worker/tests/) | `conftest.FakeModel`; tests for the batcher, HTTP endpoints and jobs |
 
@@ -169,19 +169,24 @@ sequenceDiagram
     participant G as gateway
     participant R as Redis
     participant J as worker JobProcessor
+    participant B as DynamicBatcher (bulk lane)
 
-    C->>G: POST /v1/jobs {"text": "..."}
-    G->>R: HSET job:{id} status=queued; EXPIRE 1 h
-    G->>R: RPUSH jobs:queue {"job_id", "text"}
+    C->>G: POST /v1/jobs {"texts": [...]} (or v1 {"text"})
+    G->>G: validate like /v1/embed
+    G->>R: MULTI: SET jobs:payload:{id}; HSET job:{id} queued, attempts 0; XADD jobs:stream; EXEC
     G-->>C: 202 {"job_id", "status": "queued"}
-    J->>R: BLPOP jobs:queue (no acknowledgement)
-    J->>R: HSET status=running
-    J->>J: model.encode([text]) directly
-    J->>R: HSET status=completed, result=JSON; EXPIRE 1 h
+    J->>R: XREADGROUP workers (or XAUTOCLAIM if idle > JOB_CLAIM_IDLE_MS)
+    J->>R: status completed already? XACK and stop (duplicate)
+    J->>R: HINCRBY attempts; over JOB_MAX_ATTEMPTS? XADD jobs:dead, XACK
+    J->>B: infer(text, bulk deadline, "bulk") per text
+    J->>R: HSET status=completed, result {"embeddings"}; EXPIRE 24 h
+    J->>R: XACK (only after the write)
     C->>G: GET /v1/jobs/{id}
     G->>R: HGETALL job:{id}
-    G-->>C: 200 status/result, or 404
+    G-->>C: 200 status, attempts, result, error; or 404
 ```
+
+A failed attempt is left unacknowledged; the reaper picks it up again after `JOB_CLAIM_IDLE_MS`, which is the retry backoff.
 
 ### Planned (not built)
 
@@ -194,8 +199,10 @@ The Autopilot incident flow (alert → planner → workers → judge → experim
 | Key | Type | Written by | Read by | TTL | Contents |
 |---|---|---|---|---|---|
 | `cache:{model}:{version}:{sha256(normalized text)}` | string | gateway | gateway | `CACHE_TTL_SECONDS` (1 h) | float32 little-endian bytes, 384 x 4 = 1,536 bytes |
-| `job:{id}` | hash | gateway (create), worker (update) | gateway | 1 h | `status` (queued, running, completed, failed), `created_at`, `result` (JSON), `error` |
-| `jobs:queue` | list | gateway `RPUSH` | worker `BLPOP` | none | JSON `{"job_id", "text"}` |
+| `job:{id}` | hash | gateway (create), worker (update) | gateway | 24 h | `status` (queued, running, completed, failed, dead), `attempts`, `model`, `texts`, `created_at`, `updated_at`, `result` (JSON `{"embeddings"}`), `error` |
+| `jobs:payload:{id}` | string | gateway | worker | 24 h | JSON list of texts |
+| `jobs:stream` | stream, group `workers` | gateway `XADD` | worker `XREADGROUP`, `XAUTOCLAIM`, `XACK` | none (trim not built) | `job_id`, `model`, `payload_key` |
+| `jobs:dead` | stream | worker | people | none | `job_id`, `error` |
 
 The model name, version and normalization rule come from the worker's `/infer` response (from `models/registry.yaml`), not from gateway config, so the key always names the model that produced the value. Normalization rules: `lowercase_collapse_whitespace` (MiniLM) and `collapse_whitespace` (cased models); the same table is in `gateway/cache.go` and `worker/registry.py`.
 
@@ -213,6 +220,8 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | gateway | `inferedge_admission_rejected_total` | counter | `lane`, `reason` (`capacity`) |
 | gateway | `inferedge_inflight_texts`, `inferedge_admission_limit` | gauge | `lane` |
 | gateway | `async_jobs_queued_total` | counter | none |
+| worker | `inferedge_jobs_pending` | gauge | none |
+| worker | `inferedge_jobs_completed_total`, `inferedge_jobs_dead_total` | counter | none |
 | worker | `inference_requests_total` | counter | none |
 | worker | `inference_duration_seconds` | histogram | none |
 | worker | `inference_batch_size` | histogram (buckets 1, 2, 4, 8, 12, 16) | none |

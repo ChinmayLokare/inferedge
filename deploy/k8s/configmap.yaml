@@ -19,6 +19,8 @@ data:
   ADMISSION_LATENCY_TARGET_MS: "200"
   # Lanes (M1 step 7)
   BULK_EVERY_N: "4"
+  # ONNX Runtime threads; keep at or below the worker CPU limit (M2 Problem 1)
+  ORT_INTRA_OP_THREADS: "1"
   BULK_DEFAULT_DEADLINE_MS: "30000"
   BULK_ADMISSION_LIMIT: "64"
   # Jobs (M1 step 8): reclaim a job left unacknowledged this long; attempts before jobs:dead

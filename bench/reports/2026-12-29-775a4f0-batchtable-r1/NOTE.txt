@@ -1,0 +1,1 @@
+Measured with ONNX Runtime default threads (8 visible cores, 1.5-CPU limit): CPU throttling made these times erratic (M2 Problem 1). Kept as the "before"; models/batch_table.yaml comes from the run after the fix.

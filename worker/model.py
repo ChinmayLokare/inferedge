@@ -11,6 +11,8 @@ from registry import ModelEntry, load_entry, verify_artifacts
 BASE_DIR = Path(__file__).resolve().parent.parent
 REGISTRY_PATH = Path(os.getenv("MODEL_REGISTRY", str(BASE_DIR / "models" / "registry.yaml")))
 MODEL_NAME = os.getenv("MODEL_NAME", "minilm-l6-v2")
+# ONNX Runtime intra-op threads; 0 means ORT's default (one per visible core).
+INTRA_OP_THREADS = int(os.getenv("ORT_INTRA_OP_THREADS", "1"))
 
 
 class EmbeddingModel:
@@ -34,8 +36,15 @@ class EmbeddingModel:
             str(self.entry.tokenizer_dir), local_files_only=True
         )
 
+        # Match ONNX Runtime's threads to the container's CPU limit. By default
+        # it starts one thread per visible core (8 here), which burns a 1.5-CPU
+        # quota in a fraction of each 100 ms period, and the container is then
+        # throttled: 5 ms inferences took 70 to 90 ms at p90 (M2 Problem 1).
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = INTRA_OP_THREADS
+        options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(
-            str(self.entry.onnx_path), providers=["CPUExecutionProvider"]
+            str(self.entry.onnx_path), sess_options=options, providers=["CPUExecutionProvider"]
         )
 
         print("ONNX model loaded successfully", flush=True)

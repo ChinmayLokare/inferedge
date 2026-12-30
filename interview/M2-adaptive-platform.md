@@ -31,3 +31,8 @@
 - **What:** the same image over HTTP and gRPC, alternating, 3 runs each ([bench/reports/m2-step5-grpc.md](../bench/reports/m2-step5-grpc.md)).
 - **Result:** every row overlaps (100 RPS with batching: 88.3 against 88.6 successful per second, p95 117 against 118 ms). gRPC is the default for its typed contract and real deadlines; HTTP stays as a fallback.
 - **One gap caught in the smoke test:** the worker's `embed` span existed only on the HTTP path; the gRPC servicer now adds it too.
+
+### Result: a second model, and a second "no" to waiting 🔁
+- **What:** the cross-encoder reranker through the registry, with its own export and parity gate (max difference from PyTorch 0.0000048, same ranking), served as `POST /v1/rerank` ([bench/reports/m2-step6-reranker.md](../bench/reports/m2-step6-reranker.md)).
+- **Batching:** its cost per pair flattens even sooner than MiniLM's (6.75 ms for 1, about 4.6 ms from 5 on), and each request already batches its own passages, so no waiting is right for both models.
+- **Load:** with 10 passages per request it sustains about 6.5 requests per second (65 passages per second) at a p95 of about 165 ms; admission rejects the rest at once.

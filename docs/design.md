@@ -277,6 +277,8 @@ A model registry file (`models/registry.yaml`) lists each model with its:
 | A cross-encoder reranker     | rerank   | ONNX Runtime     |
 | A small quantized LLM (GGUF) | generate | llama.cpp server |
 
+**Built in M2 step 6:** the reranker `ms-marco-minilm-l6` (cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0) through the registry with its own export and parity gate; `POST /v1/rerank` over HTTP and gRPC; each passage counts as one unit of admission. Its batch-cost curve (6.75 ms for 1 pair, about 4.6 ms per pair from 5) is flatter than MiniLM's, so it runs without cross-request batching too (ADR-0011).
+
 How each model is measured:
 
 - **Embedding and rerank models:** the same benchmark as v1.

@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-29 (M2 step 5, branch `m2-grpc`).
+Last checked against the code: 2026-12-29 (M2 step 6, branch `m2-reranker`).
 
 ## 1. Services and their dependencies
 
@@ -38,10 +38,11 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 
 | File | Functions | Types and globals |
 |---|---|---|
-| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
+| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/rerank`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS` (100 ms average budget)) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
 | [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
 | [slo.go](../gateway/slo.go) | `observe` (wraps the writer; `done` records duration and count), `outcomeOf` | `observedWriter` (status; `writeAPIError` sets the error code), `requestDuration`, `requestsTotal` |
+| [rerank.go](../gateway/rerank.go) | `rerankHandler` (`POST /v1/rerank`), `rerankPassages` (deadline, admission per passage, worker call), `rerankGRPC`, `initRerank` | `RerankRequest`, `RerankResponse`, `workerRerank`, `defaultRerankModel` (`DEFAULT_RERANK_MODEL`) |
 | [grpcclient.go](../gateway/grpcclient.go) | `initGRPC` (`WORKER_TRANSPORT` http or grpc, `WORKER_GRPC_ADDR`), `callWorkerGRPC` (same results and errors as HTTP; deadline from the context, trace context via otelgrpc) | `workerTransportMode`, `grpcConn`, `grpcWorker` |
 | [gen/inferedgev1/](../gateway/gen/inferedgev1/) | generated from [proto/inferedge/v1/worker.proto](../proto/inferedge/v1/worker.proto) by `make proto` | |
 | [tracing.go](../gateway/tracing.go) | `initTracing` (OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO`), `traced` (otelhttp server span per route), `tracedTransport` (client span + `traceparent`), `requestIDFrom` (trace ID as `request_id`), `annotate` | |
@@ -49,7 +50,7 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 | [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` |
 | [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
 | [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections, traced transport), `workerTransport` (the pool), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
-| [handlers.go](../gateway/handlers.go) | `embedHandler`, `inferenceHandler` (v1 alias), `embedTexts` (shared core), `validateTexts`, `resolveModel`, `callWorker`, `admit` | `EmbedRequest`, `EmbedResponse`, `ModelRef`, `Timing`, `InferenceRequest`, `InferenceResponse`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `embedResult`; limits `maxTexts` (`MAX_TEXTS`, 64), `maxTextBytes` (`MAX_TEXT_BYTES`, 8 KiB), `defaultModel` (`DEFAULT_MODEL`) |
+| [handlers.go](../gateway/handlers.go) | `embedHandler`, `inferenceHandler` (v1 alias), `embedTexts` (shared core), `validateTexts`, `resolveModel`, `callWorker`, `postToWorker` (HTTP call with deadline header and error mapping, shared with rerank) | `EmbedRequest`, `EmbedResponse`, `ModelRef`, `Timing`, `InferenceRequest`, `InferenceResponse`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `embedResult`; limits `maxTexts` (`MAX_TEXTS`, 64), `maxTextBytes` (`MAX_TEXT_BYTES`, 8 KiB), `defaultModel` (`DEFAULT_MODEL`) |
 | [jobs.go](../gateway/jobs.go) | `createJobHandler` (one MULTI: payload, hash, XADD), `getJobHandler`, `withV1Embedding`, `newRequestID`, `jobKey` | `JobRequest` (`texts` or v1 `text`, `model`), `JobCreateResponse`, `JobStatusResponse` (`status`, `attempts`, `result`, `error`), `jobStream` |
 | [metrics.go](../gateway/metrics.go) | `initMetrics`, `metricsMiddleware`, `metricsHandler` | `statusRecorder`, metric vars (section 4) |
 
@@ -105,12 +106,12 @@ classDiagram
 | File | What it holds |
 |---|---|
 | [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `encode_slots` (at most `WORKER_ENCODE_CONCURRENCY` unbatched encodes at once); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
-| [grpc_server.py](../worker/grpc_server.py) | `WorkerService.Infer` (gRPC deadline → batcher deadline; INVALID_ARGUMENT, DEADLINE_EXCEEDED, UNAVAILABLE), `start(port, infer, entry)`; shares `_infer_texts` with `/infer` |
+| [grpc_server.py](../worker/grpc_server.py) | `WorkerService.Rerank`, `WorkerService.Infer` (gRPC deadline → batcher deadline; INVALID_ARGUMENT, DEADLINE_EXCEEDED, UNAVAILABLE), `start(port, infer, entry)`; shares `_infer_texts` with `/infer` |
 | `worker_pb2*.py` | generated by `make proto`; excluded from Ruff and Pyright |
 | [tracing.py](../worker/tracing.py) | `init_tracing` (FastAPI instrumentation when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), `span` (child span; no-op when off) |
 | [batch_policy.py](../worker/batch_policy.py) | `adaptive_wait` (design 7.4 rule plus a utilization check), `BatchTable` (from [models/batch_table.yaml](../models/batch_table.yaml)), `ArrivalRate`, `Utilization`; no framework imports |
 | [deadline.py](../worker/deadline.py) | `parse_deadline` (header to a `time.monotonic()` deadline), `expired`, `will_miss`, `ewma`, `DeadlineExceeded`; no framework imports |
-| [model.py](../worker/model.py) | `EmbeddingModel(verify=True)` (loads the registry entry `MODEL_NAME`, verifies checksums unless `verify=False`, loads tokenizer from a local folder, ONNX session with `ORT_INTRA_OP_THREADS` threads (default 1), returns float32), `REGISTRY_PATH`, `MODEL_NAME`, `INTRA_OP_THREADS` |
+| [model.py](../worker/model.py) | `RerankModel(verify=True)` (`score(query, passages)` → one logit per pair; `RERANK_MODEL`), `EmbeddingModel(verify=True)` (loads the registry entry `MODEL_NAME`, verifies checksums unless `verify=False`, loads tokenizer from a local folder, ONNX session with `ORT_INTRA_OP_THREADS` threads (default 1), returns float32), `REGISTRY_PATH`, `MODEL_NAME`, `INTRA_OP_THREADS` |
 | [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
 | [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline, lane)`; `BATCH_POLICY` fixed (wait up to `MAX_WAIT_MS`, default 0) or adaptive; one deque per lane; `pick_lane` chooses interactive first and bulk every `BULK_EVERY_N`-th batch when both wait; lanes never share a batch, and an interactive arrival ends a filling bulk batch; expired items are dropped on arrival, when taken from a queue, and once more before inference, together with items that can't finish within `expected_inference_seconds` while other work waits), `BatchItem` (with `deadline`, `lane`), `drop_expired`, `pick_lane`, `INTERACTIVE`, `BULK` |
 | [jobs.py](../worker/jobs.py) | `JobProcessor` (`ensure_group`, `read_once` (XREADGROUP), `reap_once` (XAUTOCLAIM after `JOB_CLAIM_IDLE_MS`), `handle` (count attempt, skip if completed, embed, write, then XACK; bury at `JOB_MAX_ATTEMPTS`), `embed` (batcher bulk lane)); `STREAM`, `DEAD_STREAM`, `GROUP` |
@@ -123,6 +124,8 @@ classDiagram
 |---|---|
 | [model/export_onnx.py](../model/export_onnx.py) | `main()`: exports the registry's pinned revision to `model/minilm.onnx`, `minilm.onnx.data` and `model/tokenizer/` |
 | [model/registry_tool.py](../model/registry_tool.py) | `check` / `update` the sha256 values in [models/registry.yaml](../models/registry.yaml); exit 1 on mismatch |
+| [model/export_reranker.py](../model/export_reranker.py) | exports the reranker entry to `model/reranker.onnx` (+ `.data`) and `model/reranker_tokenizer/` |
+| [model/verify_reranker_parity.py](../model/verify_reranker_parity.py) | PyTorch logits vs the worker's `RerankModel.score`; max difference and same ranking ([model/parity.toml](../model/parity.toml) `[rerank]`) |
 | [model/verify_parity.py](../model/verify_parity.py) | `main() -> int`: PyTorch vs the worker's own `EmbeddingModel(verify=False).encode`, thresholds from [model/parity.toml](../model/parity.toml), exit 1 on failure |
 | [model/test_onnx.py](../model/test_onnx.py), [model/baseline_pytorch.py](../model/baseline_pytorch.py) | Manual timing scripts |
 | [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching` (k8s ConfigMap or compose recreate, `BENCH_PLATFORM`), `flush_redis`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` (+ `host_memory`), `prepare_run_dir(label)`; `BENCH_DEPLOYED_COMMIT` |

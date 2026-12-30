@@ -13,6 +13,7 @@
 - **Default:** `BATCH_POLICY=fixed`, `MAX_WAIT_MS=0` (work-conserving batching).
 - The adaptive policy stays in the code behind `BATCH_POLICY=adaptive`, with its table test and gate numbers, for models whose cost per item falls more steeply with batch size.
 - **Open question 1 (rules versus a feedback controller):** for MiniLM on this hardware neither can beat not waiting, so M2 step 4 (the controller) is dropped. The question is re-tested with the reranker in step 6.
+- **Re-tested with the reranker (M2 step 6):** its cost per pair flattens even sooner (6.75 ms for 1, about 4.6 ms from 5 on; MiniLM 9.4 → 3.5 ms), and each rerank request already batches its own passages, so the reranker runs without cross-request batching too ([bench/reports/m2-step6-reranker.md](../../bench/reports/m2-step6-reranker.md)).
 - The running-example incident becomes `MAX_WAIT_MS` raised from 0 to 500.
 
 ## Consequences

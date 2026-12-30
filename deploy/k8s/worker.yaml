@@ -23,6 +23,7 @@ spec:
 
           ports:
             - containerPort: 8000
+            - containerPort: 50051   # gRPC (M2 step 5)
 
           envFrom:
             - configMapRef:
@@ -63,7 +64,11 @@ spec:
     app: worker
 
   ports:
-    - port: 8000
+    - name: http
+      port: 8000
       targetPort: 8000
+    - name: grpc
+      port: 50051
+      targetPort: 50051
 
   type: ClusterIP

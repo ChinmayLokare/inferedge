@@ -7,3 +7,4 @@ httpx==0.29.0        # FastAPI TestClient
 fakeredis==2.42.0    # in-memory Redis for job tests
 ruff==0.17.8
 pyright==1.1.414
+grpcio-tools==1.86.1   # make proto

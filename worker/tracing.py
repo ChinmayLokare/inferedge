@@ -39,6 +39,10 @@ def init_tracing(app) -> bool:
     global _tracer
     _tracer = trace.get_tracer("inferedge/worker")
     FastAPIInstrumentor.instrument_app(app, excluded_urls="healthz,metrics")
+    # gRPC server spans continue the gateway's trace from gRPC metadata.
+    from opentelemetry.instrumentation.grpc import GrpcAioInstrumentorServer
+
+    GrpcAioInstrumentorServer().instrument()
     print(f"tracing: on, sample ratio {ratio:.2f}", flush=True)
     return True
 

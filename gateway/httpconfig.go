@@ -54,6 +54,9 @@ func initHTTP() {
 	transport.MaxIdleConnsPerHost = idle
 
 	initDeadlines()
+	if err := initGRPC(); err != nil {
+		panic(err)
+	}
 
 	// Each request's deadline bounds its worker call (context). This
 	// timeout is only a backstop a little above the longest deadline.

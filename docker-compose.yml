@@ -29,6 +29,7 @@ services:
       BATCH_POLICY: ${BATCH_POLICY:-fixed}
       # Parallel encodes without batching (M2 Problem 3).
       WORKER_ENCODE_CONCURRENCY: ${WORKER_ENCODE_CONCURRENCY:-2}
+      GRPC_PORT: ${GRPC_PORT:-50051}
       BULK_DEFAULT_DEADLINE_MS: ${BULK_DEFAULT_DEADLINE_MS:-30000}
       JOB_CLAIM_IDLE_MS: ${JOB_CLAIM_IDLE_MS:-30000}
       JOB_MAX_ATTEMPTS: ${JOB_MAX_ATTEMPTS:-3}
@@ -53,6 +54,9 @@ services:
       - "${GATEWAY_PORT:-8080}:8080"
     environment:
       WORKER_URL: ${WORKER_URL:-http://worker:8000}
+      # Gateway -> worker transport (M2 step 5): http or grpc.
+      WORKER_TRANSPORT: ${WORKER_TRANSPORT:-http}
+      WORKER_GRPC_ADDR: ${WORKER_GRPC_ADDR:-worker:50051}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       CACHE_ENABLED: ${CACHE_ENABLED:-true}
       CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-3600}

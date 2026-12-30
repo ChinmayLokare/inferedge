@@ -1,0 +1,37 @@
+// Gateway -> worker contract (M2 step 5). Replaces JSON over HTTP /infer;
+// the HTTP endpoint stays for WORKER_TRANSPORT=http.
+//
+// The request's deadline is the gRPC deadline, and trace context travels in
+// gRPC metadata (W3C traceparent), so neither needs a field here.
+syntax = "proto3";
+
+package inferedge.v1;
+
+option go_package = "github.com/ChinmayLokare/inferedge/gateway/gen/inferedgev1";
+
+service Worker {
+  // Embed texts with the worker's model. Errors:
+  //   DEADLINE_EXCEEDED  the deadline passed before inference
+  //   INVALID_ARGUMENT   a blank text or an unknown lane
+  //   UNAVAILABLE        the model or batcher isn't ready
+  rpc Infer(InferRequest) returns (InferResponse);
+}
+
+message InferRequest {
+  repeated string texts = 1;
+  string lane = 2;  // "interactive" (default) or "bulk"
+}
+
+message Result {
+  repeated float embedding = 1;  // float32, as the model produces it
+  int32 batch_size = 2;
+  double inference_ms = 3;
+  double queue_wait_ms = 4;
+}
+
+message InferResponse {
+  repeated Result results = 1;  // one per text, in request order
+  string model = 2;
+  string model_version = 3;
+  string normalization = 4;
+}

@@ -6,14 +6,14 @@
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-extend-exclude = [".venv", "*.md"]   # never reformat code blocks in docs
+extend-exclude = [".venv", "*.md", "worker/worker_pb2*.py*"]   # docs code blocks; generated gRPC code
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
 # The worker uses flat imports from its own folder.
-known-first-party = ["batch_policy", "batcher", "deadline", "jobs", "main", "metrics", "model", "registry", "tests", "tracing"]
+known-first-party = ["batch_policy", "batcher", "grpc_server", "worker_pb2", "worker_pb2_grpc", "deadline", "jobs", "main", "metrics", "model", "registry", "tests", "tracing"]
 
 [tool.pytest.ini_options]
 testpaths = ["worker/tests"]
@@ -22,7 +22,7 @@ asyncio_default_fixture_loop_scope = "function"
 
 [tool.pyright]
 include = ["worker", "bench", "model"]
-exclude = ["**/.venv", "**/__pycache__"]
+exclude = ["**/.venv", "**/__pycache__", "worker/worker_pb2*"]
 extraPaths = ["worker"]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"

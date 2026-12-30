@@ -230,6 +230,9 @@ func workerURL() string {
 
 // callWorker sends texts to the worker and checks it answered one result each.
 func callWorker(ctx context.Context, lane string, texts []string) (*WorkerResponse, *apiError) {
+	if workerTransportMode == "grpc" {
+		return callWorkerGRPC(ctx, lane, texts)
+	}
 	payload, err := json.Marshal(WorkerRequest{Texts: texts, Lane: lane})
 	if err != nil {
 		return nil, &apiError{http.StatusInternalServerError, "internal", "failed to encode worker request"}

@@ -20,6 +20,10 @@ data:
   ADMISSION_LATENCY_TARGET_MS: "100"
   # Parallel encodes without batching (M2 Problem 3)
   WORKER_ENCODE_CONCURRENCY: "2"
+  # Gateway -> worker transport (M2 step 5): http or grpc
+  WORKER_TRANSPORT: "http"
+  WORKER_GRPC_ADDR: "worker:50051"
+  GRPC_PORT: "50051"
   # Lanes (M1 step 7)
   BULK_EVERY_N: "4"
   # ONNX Runtime threads; keep at or below the worker CPU limit (M2 Problem 1)

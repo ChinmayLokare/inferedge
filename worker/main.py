@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
+import grpc
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import Response
 from prometheus_client import (
@@ -14,6 +15,7 @@ from prometheus_client import (
 )
 from pydantic import BaseModel, Field
 
+import grpc_server as grpc_server_module
 from batch_policy import BatchTable
 from batcher import INTERACTIVE, DynamicBatcher
 from deadline import DeadlineExceeded, expired, parse_deadline
@@ -48,6 +50,7 @@ class InferenceResponse(BaseModel):
 model: EmbeddingModel | None = None
 batcher: DynamicBatcher | None = None
 job_processor: JobProcessor | None = None
+grpc_server: "grpc.aio.Server | None" = None
 
 batching_enabled = True
 
@@ -58,6 +61,7 @@ encode_slots = asyncio.Semaphore(int(os.getenv("WORKER_ENCODE_CONCURRENCY", "2")
 
 
 async def startup_event():
+    global grpc_server
     global model
     global batcher
     global job_processor
@@ -124,8 +128,18 @@ async def startup_event():
         flush=True,
     )
 
+    # gRPC for the gateway (M2 step 5), sharing the inference path with /infer.
+    grpc_port = int(os.getenv("GRPC_PORT", "50051"))
+    grpc_server = await grpc_server_module.start(
+        grpc_port, _infer_texts, lambda: model.entry if model is not None else None
+    )
+    print(f"gRPC server listening on :{grpc_port}", flush=True)
+
 
 async def shutdown_event():
+    if grpc_server is not None:
+        await grpc_server.stop(grace=2)
+
     if batcher is not None:
         await batcher.stop()
 

@@ -14,3 +14,7 @@ opentelemetry-api==1.46.2
 opentelemetry-sdk==1.46.2
 opentelemetry-exporter-otlp-proto-http==1.46.2
 opentelemetry-instrumentation-fastapi==0.67b2
+# gRPC server for the gateway (M2 step 5); generated code: make proto
+grpcio==1.86.1
+protobuf==7.37.1
+opentelemetry-instrumentation-grpc==0.67b2

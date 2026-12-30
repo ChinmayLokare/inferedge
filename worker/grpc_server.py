@@ -1,0 +1,75 @@
+"""gRPC server for the gateway (M2 step 5; proto/inferedge/v1/worker.proto).
+
+Runs next to the HTTP app and shares its inference path: the servicer is
+given the same `infer(texts, deadline, lane)` coroutine that /infer uses and
+a function returning the loaded model's registry entry. The request's gRPC
+deadline becomes the monotonic deadline the batcher drops expired work by.
+"""
+
+import time
+from collections.abc import Awaitable, Callable
+
+import grpc
+from fastapi import HTTPException
+
+import worker_pb2
+import worker_pb2_grpc
+from deadline import DeadlineExceeded
+
+LANES = ("interactive", "bulk")
+
+Infer = Callable[[list[str], float | None, str], Awaitable[list[dict]]]
+
+
+class WorkerService(worker_pb2_grpc.WorkerServicer):
+    def __init__(self, infer: Infer, entry: Callable[[], object | None]):
+        self._infer = infer
+        self._entry = entry
+
+    async def Infer(self, request, context):  # noqa: N802 (name fixed by the proto)
+        entry = self._entry()
+        if entry is None:
+            await context.abort(grpc.StatusCode.UNAVAILABLE, "model is not ready")
+
+        texts = [text.strip() for text in request.texts]
+        blank = [index for index, text in enumerate(texts) if not text]
+        if not texts or blank:
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, f"texts must be non-blank; blank: {blank}"
+            )
+        lane = request.lane or "interactive"
+        if lane not in LANES:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, f"unknown lane {lane!r}")
+
+        remaining = context.time_remaining()  # None without a client deadline
+        deadline = None if remaining is None else time.monotonic() + remaining
+
+        try:
+            results = await self._infer(texts, deadline, lane)
+        except DeadlineExceeded:
+            await context.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "deadline_exceeded")
+        except HTTPException as exc:  # e.g. "Batcher is not ready" from the shared path
+            await context.abort(grpc.StatusCode.UNAVAILABLE, str(exc.detail))
+
+        return worker_pb2.InferResponse(
+            results=[
+                worker_pb2.Result(
+                    embedding=r["embedding"],
+                    batch_size=r["batch_size"],
+                    inference_ms=r["inference_ms"],
+                    queue_wait_ms=r["queue_wait_ms"],
+                )
+                for r in results
+            ],
+            model=entry.name,  # type: ignore[attr-defined]
+            model_version=entry.version,  # type: ignore[attr-defined]
+            normalization=entry.normalization,  # type: ignore[attr-defined]
+        )
+
+
+async def start(port: int, infer: Infer, entry: Callable[[], object | None]) -> grpc.aio.Server:
+    server = grpc.aio.server()
+    worker_pb2_grpc.add_WorkerServicer_to_server(WorkerService(infer, entry), server)
+    server.add_insecure_port(f"[::]:{port}")
+    await server.start()
+    return server

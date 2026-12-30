@@ -3,14 +3,17 @@
 
 ifeq ($(OS),Windows_NT)
 PY := .venv/Scripts/python
+EXE := .exe
 else
 PY := .venv/bin/python
+EXE :=
 endif
+GOBIN := $(shell go env GOPATH)/bin
 
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev model parity up down images deploy lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev model parity proto up down images deploy lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -26,6 +29,10 @@ model: ## Export MiniLM (pinned revision) to ONNX + tokenizer, run the parity ga
 
 parity: ## Run only the parity gate against the existing ONNX file
 	$(PY) model/verify_parity.py
+
+proto: ## Regenerate gRPC code from proto/ (needs protoc-gen-go v1.36.12 and protoc-gen-go-grpc v1.6.2 in GOPATH/bin)
+	$(PY) -m grpc_tools.protoc -I proto/inferedge/v1 --python_out=worker --pyi_out=worker --grpc_python_out=worker worker.proto
+	$(PY) -m grpc_tools.protoc -I proto --plugin=protoc-gen-go=$(GOBIN)/protoc-gen-go$(EXE) --plugin=protoc-gen-go-grpc=$(GOBIN)/protoc-gen-go-grpc$(EXE) --go_out=gateway --go_opt=module=github.com/ChinmayLokare/inferedge/gateway --go-grpc_out=gateway --go-grpc_opt=module=github.com/ChinmayLokare/inferedge/gateway inferedge/v1/worker.proto
 
 up: ## Start the local stack with Docker Compose (needs `make model` first)
 	docker compose up -d --build

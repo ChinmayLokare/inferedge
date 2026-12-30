@@ -1,0 +1,4 @@
+mode,target_rps,duration_seconds,total_requests,successful_requests,failed_requests,achieved_rps,average_latency_ms,p50_ms,p95_ms,p99_ms,cache_hit_rate,average_batch_size,error_rate,p95_all_ms,failures_by_kind
+onnx_dynamic_batching,10,19.949,200,200,0,10.025,44.542,25.246,106.849,120.941,0.0,1.01,0.0,106.849,
+onnx_dynamic_batching,50,20.059,1000,557,443,27.768,114.741,96.494,255.153,295.192,0.0,2.311,0.443,207.903,503:443
+onnx_dynamic_batching,100,20.109,2000,725,1275,36.053,96.721,89.459,177.217,269.51,0.0,2.805,0.6375,147.325,503:1275

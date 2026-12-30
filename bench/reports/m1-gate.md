@@ -69,7 +69,7 @@ Compose instead of Kubernetes because Kubernetes left the 7.9 GB laptop paging (
 **What it cost, and what is still open:**
 
 - **50 RPS with batching:** v1 got about 8% more requests through (31.8 against 29.3; the ranges just miss each other), but at a p95 of 8.8 s. M1 rejects 41% to keep admitted requests near 230 ms. The admission limit of 4 comes from capacity sweeps on a laptop short of memory (Problem 13), so it is probably conservative; re-measuring capacity is the next lever.
-- **10 RPS without batching:** p95 rose from 28 to 92 ms (ranges don't overlap) while p50 stayed at 12 to 14 ms. Step 8 shows the same (89 ms), so tracing isn't the cause. Not explained yet (M1 Problem 19). The default setup, batching on, went from 98 to 85 ms.
+- **10 RPS without batching:** p95 rose from 28 to 92 ms (ranges don't overlap) while p50 stayed at 12 to 14 ms. **Update (M2 step 1):** a bisect over all 8 builds gave v1's own image 89 ms in another session; this was noise, not a regression ([m2-step1-recheck.md](m2-step1-recheck.md)).
 - **Tracing at 0.1** costs nothing measurable here: step 8 and final overlap in every overloaded row.
 - **Cache workload:** 0.6% of requests now fail: misses go through the same admission limit.
 

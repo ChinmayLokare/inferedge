@@ -1,0 +1,2 @@
+mode,target_rps,duration_seconds,total_requests,successful_requests,failed_requests,achieved_rps,average_latency_ms,p50_ms,p95_ms,p99_ms,cache_hit_rate,average_batch_size,error_rate,p95_all_ms,failures_by_kind
+onnx_no_batching,10,19.914,200,200,0,10.043,14.222,12.219,31.995,37.314,0.0,1.0,0.0,31.995,

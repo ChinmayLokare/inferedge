@@ -227,11 +227,12 @@ sequenceDiagram
 - **Fix:** step 6.
 - **Result (step 6, on Docker Compose):** at 50 RPS with batching, successful requests per second went from 1.1 [1.0 to 3.3] back to 30.8 [30.1 to 32.3], with a p95 of 175 ms for admitted requests; at 100 RPS from 0.1 to 31.4 ([bench/reports/m1-step6-capacity-admission.md](../bench/reports/m1-step6-capacity-admission.md)).
 
-### Problem 13: Measuring capacity on a laptop that was out of memory 📏 (open: re-measure)
+### Problem 13: Measuring capacity on a laptop that was out of memory 📏
 - **Symptom:** three rate sweeps on the same code gave capacities of 19.9, 15.0 and 24.9 RPS. Single rates jumped between about 200 ms and several seconds p95 from sweep to sweep, and `make check` took over 10 minutes instead of under 2.
 - **Cause:** the host had as little as 21 MB free with up to 55,000 pages/s of paging (recorded in each run's `machine.txt`). The first sweep's rule also let a lucky 45 RPS count after 35 and 40 had failed, and it had no warm-up.
 - **Fix so far:** the sweep warms up first and counts a rate only if every lower rate also passed, with the 200 ms latency target as its p95 bar. Admission uses the median, 19.9 RPS, giving a limit of 4 texts. The step-6 A/B benchmark is held until the machine has enough free memory.
 - **Lesson:** a capacity number is only as good as the machine it was measured on; record the machine's state and treat the result as one config value to re-measure, not a constant.
+- **Update (M2 step 1, 2026-12-29):** re-swept with admission lifted: 15.0, 30.0 and 15.0 RPS, median 15.0 ([bench/reports/m2-step1-recheck.md](../bench/reports/m2-step1-recheck.md)). The M1 guess that the limit of 4 was conservative was wrong: admitted requests in the gate had a p95 of 228 to 291 ms, above the 200 ms target. The limit is re-derived after M2's adaptive batcher.
 
 ### Problem 14: The worker locked itself out 🔒
 - **Symptom:** right after deploying step 6, every request with the default 500 ms deadline got `503 deadline_exceeded` within 30 to 85 ms, even one at a time with nothing in flight. A 5 s deadline worked.
@@ -247,10 +248,10 @@ sequenceDiagram
 - **Result:** the VM went from about 3.8 GB to about 1.1 GB, and free host memory at the start of runs from about 100 MB to about 700 MB, with paging near zero when idle.
 - **Trade-off:** compose has no ingress and no kube-proxy, so absolute numbers aren't comparable with the Kubernetes baseline. The M1 gate re-runs v1's images on compose next to the final build instead of reusing `baseline-v1.md`.
 
-### Problem 16: Lanes may have cost a little throughput (open)
+### Problem 16: Lanes may have cost a little throughput (closed: noise)
 - **Symptom:** in the alternating runs, step 7 at 50 RPS with batching had 28.0 [27.6 to 28.5] successful requests per second against step 6's 30.8 [30.1 to 32.3], and a p95 of 236 ms against 175 ms ([bench/reports/m1-step7-lanes.md](../bench/reports/m1-step7-lanes.md)).
 - **Why it isn't settled:** the no-batching path, which step 7 didn't change, moved about 15 to 20% the other way between the same arms, so a gap this size can come from the machine alone.
-- **Next:** the M1 gate compared v1, step 8 and the final build, not step 6 against step 7, so this is still unsettled. If it shows up again, profile the batcher loop (a timed `asyncio.wait_for` per wait and an event instead of `asyncio.Queue`).
+- **Closed (M2 step 1):** step 6 and step 7 alternating, batching only: step 7 was slightly ahead this time (50 RPS: 27.8 [26.8 to 32.2] against 26.2 [25.6 to 27.6]), with overlapping ranges ([bench/reports/m2-step1-recheck.md](../bench/reports/m2-step1-recheck.md)). No cost.
 
 ### Problem 17: A test raced a real worker for its own job 🏁
 - **Symptom:** after step 8, the gateway's job integration test failed with `status running, attempts 1` where it expected a fresh `queued` job.
@@ -276,15 +277,15 @@ sequenceDiagram
 - **What:** 12 recording rules and 6 multiwindow burn-rate alerts for the three SLOs, generated from one table and tested with promtool on made-up series: a latency SLO burning at 100x fires the fast alert; a healthy series fires nothing; 10% 5xx fires the availability alert; 10% slow jobs fires the slow alert but not the fast one.
 - **Checked by breaking it:** raising the fast latency threshold from 14.4x to 200x made its test fail. On the compose stack, Prometheus loaded both rule groups and the new SLI metrics appeared.
 
-### Problem 19: Light load without batching got a slower tail (open)
+### Problem 19: Light load without batching got a slower tail (closed: noise)
 - **Symptom:** in the M1 gate, 10 RPS without batching had a p95 of 28 [13 to 60] ms on v1 and 92 [91 to 101] ms on the final build; p50 stayed at 12 to 14 ms ([bench/reports/m1-gate.md](../bench/reports/m1-gate.md)).
 - **What it isn't:** step 8, before tracing, shows the same (89 ms). The default setup, batching on, went from 98 to 85 ms at 10 RPS.
-- **Next:** take traces of the slow 5% at 10 RPS and compare where the time goes; suspects are the job processor's polling loops in the same event loop and the gateway's cache write after each miss.
+- **Closed (M2 step 1):** all 8 builds from v1 to final, alternating at 10 RPS without batching: v1's own image gave 89 [82 to 93] ms this time, and the builds ranged from 41 to 98 ms with none consistently worse than v1 ([bench/reports/m2-step1-recheck.md](../bench/reports/m2-step1-recheck.md)). The gate's 28 ms for v1 was the outlier.
 
 ### Result: the M1 gate 🏁
 - **What:** v1 (`53214e6`), step 8 and the final build (`775a4f0`) alternating on Docker Compose, 3 runs each ([bench/reports/m1-gate.md](../bench/reports/m1-gate.md)).
 - **Overload:** p95 of successful requests 8 to 9 s → 230 to 290 ms; p95 including failures about 10 s → about 0.2 s; successful requests per second at 100 RPS 18.2 → 30.0 (batching) and 13.0 → 30.3 (no batching).
-- **Costs:** at 50 RPS with batching about 8% fewer requests succeed (31.8 → 29.3) because admission rejects 41%; 10 RPS without batching has a slower tail (Problem 19).
+- **Costs:** at 50 RPS with batching about 8% fewer requests succeed (31.8 → 29.3) because admission rejects 41%. The gate also showed a slower tail at 10 RPS without batching, which a bisect in M2 step 1 showed to be noise (Problem 19).
 
 ### Result: the incident is caught 🚨
 - **What:** the running-example incident (`MAX_WAIT_MS` 10 → 500) on the final build at 10 RPS ([bench/reports/m1-gate.md](../bench/reports/m1-gate.md)).
@@ -325,7 +326,7 @@ sequenceDiagram
 **A:** Workers acknowledge a stream message only after writing the result, a reaper reclaims messages left pending, and results are keyed by job ID so a second delivery does no harm. I tested it by killing the worker mid-job 10 times: every job completed every time.
 
 **Q:** Did M1 make anything worse?
-**A:** Yes, two things. At 50 RPS with batching, about 8% fewer requests succeed than in v1, because admission rejects 41% to keep admitted ones near 230 ms instead of 8.8 seconds. And at 10 RPS without batching, the p95 rose from 28 to 92 ms for a reason I haven't found yet. Both are written down with their numbers.
+**A:** One thing: at 50 RPS with batching, about 8% fewer requests succeed than in v1, because admission rejects 41% to keep admitted ones near 230 ms instead of 8.8 seconds. The gate also showed a slower light-load tail, but when I bisected it across all 8 builds, v1's own image was just as slow in another session: it was noise. I keep both the claim and the correction in the docs.
 
 **Q:** Why did you move benchmarks from Kubernetes to Docker Compose?
 **A:** The laptop has 7.9 GB, and with the Kubernetes control plane running it had 20 to 150 MB free and paged heavily; three capacity sweeps of the same code gave 15.0, 19.9 and 24.9 RPS. Compose runs the same images with the same CPU limits in about 1 GB. I kept every comparison fair by alternating builds in one session, and for the final gate I rebuilt v1 from its commit and ran it next to the final build.

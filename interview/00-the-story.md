@@ -36,7 +36,7 @@ The rest of M1:
 - **Tracing:** our sentence now leaves one trace across both services, and its `request_id` is the trace ID.
 - **SLO alerts:** an alert fires when latency or errors burn the budget too fast.
 
-**The final comparison**, v1 and the final build alternating on the same stack: under overload, the p95 of successful requests fell from **8 to 9 seconds to 230 to 290 ms**. At 100 requests per second, useful throughput rose from **18 to 30** per second. Two costs are written down too: about 8% less throughput at 50 requests per second with batching, and a slower tail at light load without batching.
+**The final comparison**, v1 and the final build alternating on the same stack: under overload, the p95 of successful requests fell from **8 to 9 seconds to 230 to 290 ms**. At 100 requests per second, useful throughput rose from **18 to 30** per second. One cost is written down too: about 8% less throughput at 50 requests per second with batching. (A second one, a slower tail at light load, turned out to be noise when I re-measured it in M2.)
 
 **The incident in M1?** I raised `MAX_WAIT_MS` to 500. Successful requests slowed to about 320 ms, and the latency alert **fired after about 7 minutes**. With the normal value, it stayed quiet. Nobody fixes it automatically yet; that's M4.
 

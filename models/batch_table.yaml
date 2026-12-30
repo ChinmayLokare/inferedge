@@ -1,0 +1,23 @@
+# Inference time per batch size for the adaptive batcher (design.md 7.4).
+# Measured by bench/batch_table.py inside the compose worker (1.5 CPUs);
+# re-measure on other hardware. Values in milliseconds.
+models:
+  minilm-l6-v2:
+    version: "2026-12-27"
+    batch_ms:   # batch size: [median, p90]
+      1: [9.42, 11.92]
+      2: [9.88, 13.13]
+      3: [12.59, 13.64]
+      4: [16.22, 18.53]
+      5: [19.03, 22.61]
+      6: [22.17, 23.39]
+      7: [26.33, 33.67]
+      8: [29.28, 30.77]
+      9: [32.57, 35.02]
+      10: [35.72, 37.46]
+      11: [38.98, 45.53]
+      12: [42.68, 46.0]
+      13: [46.43, 49.35]
+      14: [50.37, 59.77]
+      15: [53.02, 54.8]
+      16: [55.92, 59.41]

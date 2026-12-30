@@ -29,11 +29,11 @@ func fakeLLM(t *testing.T, chunks []string, gap time.Duration) (*httptest.Server
 				return
 			case <-time.After(gap):
 			}
-			fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", c)
+			_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q}}]}\n\n", c)
 			flusher.Flush()
 		}
-		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{}}],\"timings\":{\"predicted_n\":%d,\"predicted_per_second\":31.5}}\n\n", len(chunks))
-		fmt.Fprint(w, "data: [DONE]\n\n")
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{}}],\"timings\":{\"predicted_n\":%d,\"predicted_per_second\":31.5}}\n\n", len(chunks))
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(server.Close)
 	return server, &got

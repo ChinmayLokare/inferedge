@@ -14,8 +14,10 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+from batch_policy import ArrivalRate, BatchTable, adaptive_wait
 from deadline import DeadlineExceeded, ewma, expired, will_miss
 from metrics import (
+    BATCH_WAIT_CHOSEN_SECONDS,
     DEADLINE_DROPPED_TOTAL,
     INFERENCE_BATCH_SIZE,
     INFERENCE_BATCH_WAIT_SECONDS,
@@ -83,11 +85,22 @@ class DynamicBatcher:
         max_batch_size: int = 16,
         max_wait_ms: int = 10,
         bulk_every: int = 4,
+        policy: str = "fixed",
+        table: BatchTable | None = None,
     ):
         self.model = model
         self.max_batch_size = max_batch_size
         self.max_wait_seconds = max_wait_ms / 1000.0
         self.bulk_every = max(1, bulk_every)
+        # "fixed": wait up to max_wait for every batch; "adaptive": wait only
+        # as long as more items are likely and deadlines allow (batch_policy).
+        if policy not in ("fixed", "adaptive"):
+            raise ValueError(f"unknown batch policy {policy!r}")
+        if policy == "adaptive" and table is None:
+            raise ValueError("the adaptive policy needs a batch table")
+        self.policy = policy
+        self.table = table
+        self.rates = {lane: ArrivalRate() for lane in LANES}
 
         self.queues: dict[str, deque[BatchItem]] = {lane: deque() for lane in LANES}
         self._arrived = asyncio.Event()
@@ -138,6 +151,7 @@ class DynamicBatcher:
             return await item.future  # raises DeadlineExceeded
 
         self.queues[lane].append(item)
+        self.rates[lane].record()
         self._arrived.set()
         self._report_depth()
 
@@ -165,6 +179,19 @@ class DynamicBatcher:
             self._interactive_streak = 0
         return lane
 
+    def _adaptive_wait(self, lane: str, batch: list[BatchItem]) -> float:
+        assert self.table is not None
+        deadlines = [item.deadline for item in batch if item.deadline is not None]
+        return adaptive_wait(
+            now=time.monotonic(),
+            batch_size=len(batch),
+            earliest_deadline=min(deadlines) if deadlines else None,
+            arrival_rate=self.rates[lane].per_second(),
+            max_wait=self.max_wait_seconds,
+            max_batch=self.max_batch_size,
+            table=self.table,
+        )
+
     async def _batch_loop(self):
         while True:
             lane = self._next_lane()
@@ -174,7 +201,9 @@ class DynamicBatcher:
 
             queue = self.queues[lane]
             batch: list[BatchItem] = []
-            window_ends = time.perf_counter() + self.max_wait_seconds
+            started = time.monotonic()
+            window_ends = started + self.max_wait_seconds
+            chosen: float | None = None
 
             while len(batch) < self.max_batch_size:
                 if queue:
@@ -188,9 +217,17 @@ class DynamicBatcher:
                 # A bulk batch stops filling as soon as interactive work waits.
                 if lane == BULK and self.queues[INTERACTIVE]:
                     break
-                remaining = window_ends - time.perf_counter()
+                remaining = window_ends - time.monotonic()
+                if self.policy == "adaptive":
+                    remaining = min(remaining, self._adaptive_wait(lane, batch))
+                    if chosen is None:
+                        chosen = max(0.0, remaining)
                 if remaining <= 0 or not await self._wait_for_arrival(remaining):
                     break
+
+            if chosen is not None:
+                model_name = getattr(getattr(self.model, "entry", None), "name", "unknown")
+                BATCH_WAIT_CHOSEN_SECONDS.labels(model=model_name).observe(chosen)
 
             self._report_depth()
 

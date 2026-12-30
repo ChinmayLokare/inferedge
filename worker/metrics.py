@@ -79,3 +79,11 @@ JOB_DURATION_SECONDS = Histogram(
     "Time from job submission to completion (dead jobs as +Inf)",
     buckets=(1, 5, 15, 30, 60, 120, 300, 600, 1800),
 )
+
+# New in M2 step 3: the wait the adaptive batcher chose for each batch.
+BATCH_WAIT_CHOSEN_SECONDS = Histogram(
+    "inferedge_batch_wait_chosen_seconds",
+    "Wait the adaptive batcher chose after a batch's first item",
+    ["model"],
+    buckets=(0, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1),
+)

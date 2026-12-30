@@ -3,6 +3,7 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException
@@ -13,12 +14,15 @@ from prometheus_client import (
 )
 from pydantic import BaseModel, Field
 
+from batch_policy import BatchTable
 from batcher import INTERACTIVE, DynamicBatcher
 from deadline import DeadlineExceeded, expired, parse_deadline
 from jobs import JobProcessor
 from metrics import DEADLINE_DROPPED_TOTAL
 from model import EmbeddingModel
 from tracing import init_tracing, span
+
+BATCH_TABLE_PATH = Path(__file__).resolve().parent.parent / "models" / "batch_table.yaml"
 
 
 class InferenceRequest(BaseModel):
@@ -69,19 +73,31 @@ async def startup_event():
     # When both lanes have work, every BULK_EVERY_N-th batch comes from bulk.
     bulk_every = int(os.getenv("BULK_EVERY_N", "4"))
 
+    # BATCH_POLICY: "fixed" (wait up to MAX_WAIT_MS) or "adaptive" (design
+    # 7.4: wait only while more items are likely and deadlines allow, using
+    # models/batch_table.yaml).
+    policy = os.getenv("BATCH_POLICY", "fixed")
+    table = None
+    if policy == "adaptive":
+        table = BatchTable.load(
+            Path(os.getenv("BATCH_TABLE", str(BATCH_TABLE_PATH))), model.entry.name
+        )
+
     if batching_enabled:
         batcher = DynamicBatcher(
             model=model,
             max_batch_size=max_batch_size,
             max_wait_ms=max_wait_ms,
             bulk_every=bulk_every,
+            policy=policy,
+            table=table,
         )
 
         await batcher.start()
 
         print(
             f"Dynamic batching enabled: max_batch_size={max_batch_size}, "
-            f"max_wait_ms={max_wait_ms}, bulk_every={bulk_every}",
+            f"max_wait_ms={max_wait_ms}, bulk_every={bulk_every}, policy={policy}",
             flush=True,
         )
 

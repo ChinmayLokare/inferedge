@@ -4,8 +4,9 @@
 #   bench/ab_compose.sh step6:<commit> step7:<commit> [more arms...]
 #   ROUNDS=3 (default) sets the number of runs per arm.
 #
-# An arm may add one setting and a label: tag:commit:NAME=VALUE:label, e.g.
+# An arm may add settings and a label: tag:commit:NAME=VALUE[,NAME=VALUE]:label, e.g.
 #   m2s2:e67e9e6:MAX_WAIT_MS=5:wait5
+#   m2s3:abc1234:BATCH_POLICY=adaptive,MAX_WAIT_MS=20:adaptive
 # The setting is passed to compose (worker and gateway) and the label goes
 # into the run folder name (BENCH_LABEL).
 #
@@ -30,7 +31,10 @@ for round in $(seq 1 "$ROUNDS"); do
     IFS=: read -r tag commit setting label <<< "$arm"
     echo "=== round $round $tag ($commit) ${setting:-} $(date +%T)"
     envs=(IMAGE_TAG="$tag")
-    [ -n "${setting:-}" ] && envs+=("$setting")
+    if [ -n "${setting:-}" ]; then
+      IFS=, read -r -a extra <<< "$setting"
+      envs+=("${extra[@]}")
+    fi
     env "${envs[@]}" docker compose up -d --force-recreate gateway worker >/dev/null 2>&1
     sleep 15
     env "${envs[@]}" BENCH_DEPLOYED_COMMIT="$commit" BENCH_LABEL="${label:-}" \

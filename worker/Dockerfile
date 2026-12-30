@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY worker/ ./worker/
 COPY models/registry.yaml ./models/registry.yaml
+COPY models/batch_table.yaml ./models/batch_table.yaml
 COPY model/minilm.onnx ./model/minilm.onnx
 COPY model/minilm.onnx.data ./model/minilm.onnx.data
 COPY model/tokenizer/ ./model/tokenizer/

@@ -26,3 +26,8 @@
 - **Cause 2:** Little's law with the latency *target* as the time per request lets the queue fill the whole target, so the p95 lands above it. The 200 ms SLO is for p99.
 - **Fix:** the worker runs at most `WORKER_ENCODE_CONCURRENCY` (2) unbatched encodes at once and checks the deadline after waiting for a slot; admission uses an average-latency budget of 100 ms (half the SLO), so the limit is 10.
 - **Result:** against step 2's settings, unbatched 50 RPS went back to 49.7 successful per second (step 2: 48.9) and 100 RPS to 52.3 (41.6); batched rows overlap step 2 ([bench/reports/m2-step3-adaptive-batcher.md](../bench/reports/m2-step3-adaptive-batcher.md)).
+
+### Result: gRPC costs nothing measurable, so it's the default 🔌
+- **What:** the same image over HTTP and gRPC, alternating, 3 runs each ([bench/reports/m2-step5-grpc.md](../bench/reports/m2-step5-grpc.md)).
+- **Result:** every row overlaps (100 RPS with batching: 88.3 against 88.6 successful per second, p95 117 against 118 ms). gRPC is the default for its typed contract and real deadlines; HTTP stays as a fallback.
+- **One gap caught in the smoke test:** the worker's `embed` span existed only on the HTTP path; the gRPC servicer now adds it too.

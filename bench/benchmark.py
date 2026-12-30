@@ -1169,7 +1169,9 @@ async def preflight(session: aiohttp.ClientSession) -> None:
 
 
 async def main():
-    prepare_run_dir()
+    # BENCH_LABEL tells apart runs of one commit with different settings
+    # (e.g. "wait5" for MAX_WAIT_MS=5); it goes into the run folder name.
+    prepare_run_dir(os.getenv("BENCH_LABEL", "").strip())
     save_machine_info()
 
     print(

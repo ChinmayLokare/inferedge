@@ -123,6 +123,8 @@ func initMetrics() {
 		admissionLimit,
 		requestDuration,
 		requestsTotal,
+		generateFirstToken,
+		generateTokensTotal,
 	)
 }
 

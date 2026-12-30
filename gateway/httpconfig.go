@@ -55,6 +55,7 @@ func initHTTP() {
 
 	initDeadlines()
 	initRerank()
+	initGenerate()
 	if err := initGRPC(); err != nil {
 		panic(err)
 	}

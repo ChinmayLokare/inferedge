@@ -15,7 +15,6 @@ import yaml
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 REGISTRY_PATH = REPO_DIR / "models" / "registry.yaml"
-CHECKED = ("onnx", "onnx_data")
 
 
 def sha256_file(path: Path) -> str:
@@ -37,8 +36,11 @@ def main(argv: list[str]) -> int:
     ok = True
 
     for entry in data["models"]:
-        for key in CHECKED:
-            artifact = entry["artifacts"][key]
+        # Every artifact with a sha256 is checked: ONNX graph and weights for
+        # ONNX models, the GGUF file for the LLM (M2 step 7).
+        for artifact in entry["artifacts"].values():
+            if not (isinstance(artifact, dict) and "sha256" in artifact):
+                continue
             path = REPO_DIR / artifact["path"]
             if not path.is_file():
                 print(f"MISSING {path} (run `make model`)")

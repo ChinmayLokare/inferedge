@@ -39,6 +39,7 @@ type admissionGate struct {
 var gates = map[string]*admissionGate{
 	laneInteractive: {lane: laneInteractive, limit: 1},
 	laneBulk:        {lane: laneBulk, limit: defaultBulkAdmissionLimit},
+	laneGenerate:    {lane: laneGenerate, limit: defaultGenerateAdmission},
 }
 
 // littlesLaw returns ceil(rps x target), at least 1.
@@ -61,9 +62,12 @@ func initAdmission() {
 
 	bulk := int64(envInt("BULK_ADMISSION_LIMIT", defaultBulkAdmissionLimit))
 
+	generate := int64(envInt("GENERATE_ADMISSION_LIMIT", defaultGenerateAdmission))
+
 	gates = map[string]*admissionGate{
 		laneInteractive: {lane: laneInteractive, limit: limit},
 		laneBulk:        {lane: laneBulk, limit: bulk},
+		laneGenerate:    {lane: laneGenerate, limit: generate},
 	}
 	for name, g := range gates {
 		admissionLimit.WithLabelValues(name).Set(float64(g.limit))

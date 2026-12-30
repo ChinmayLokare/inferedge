@@ -1,0 +1,21 @@
+LLM benchmark: llama.cpp sha256:f4f011fbe563..., 2 CPUs, 1.5 GB,
+2 threads, 8 slots; 128 max tokens, temperature 0, 3 rounds per level;
+median [min to max] over rounds.
+
+| model | streams | first token ms | tok/s per stream | tok/s total | memory MB loaded/end |
+|---|---|---|---|---|---|
+| qwen2.5-0.5b-instruct-q4km | 1 | 31.6 [29.7 to 36.2] | 31.5 [31.3 to 34.7] | 31.5 [31.4 to 34.3] | 175 / 184 |
+| qwen2.5-0.5b-instruct-q4km | 4 | 97.0 [60.1 to 1338.0] | 15.8 [15.0 to 16.7] | 56.4 [34.2 to 56.7] | 175 / 184 |
+| qwen2.5-0.5b-instruct-q4km | 8 | 141.9 [124.3 to 559.4] | 7.5 [7.5 to 8.2] | 51.5 [46.0 to 57.6] | 175 / 184 |
+| smollm2-360m-instruct-q8 | 1 | 27.8 [27.7 to 29.6] | 37.1 [35.3 to 37.8] | 37.1 [35.3 to 37.6] | 208 / 214 |
+| smollm2-360m-instruct-q8 | 4 | 167.4 [139.1 to 1008.3] | 11.6 [10.9 to 17.5] | 44.9 [28.0 to 61.5] | 208 / 214 |
+| smollm2-360m-instruct-q8 | 8 | 76.0 [75.3 to 736.8] | 11.4 [10.4 to 13.1] | 92.2 [54.9 to 104.5] | 208 / 214 |
+| qwen3-0.6b-q8 | 1 | 46.3 [44.5 to 47.5] | 21.6 [20.7 to 21.6] | 21.6 [20.7 to 21.6] | 809 / 835 |
+| qwen3-0.6b-q8 | 4 | 369.8 [280.3 to 1100.2] | 4.1 [3.2 to 4.9] | 15.9 [12.6 to 15.9] | 809 / 835 |
+| qwen3-0.6b-q8 | 8 | 160.2 [135.6 to 2085.9] | 8.2 [8.0 to 8.3] | 64.3 [34.2 to 64.6] | 809 / 835 |
+
+Sample answers (prompt: An alert says: 'Pump pressure dropped below threshold'. In two short sentences, say what an operator should check first.):
+
+- qwen2.5-0.5b-instruct-q4km: 'An operator should first check if the pump is running at the correct speed and if the pressure is within the safe range.'
+- smollm2-360m-instruct-q8: "First, check the pump's pressure gauge to ensure it's within the expected range."
+- qwen3-0.6b-q8: 'Check the pressure gauge reading first. Then, check the pressure indicator on the pump.'

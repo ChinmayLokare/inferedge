@@ -74,6 +74,12 @@ services:
       MAX_TEXT_BYTES: ${MAX_TEXT_BYTES:-8192}
       DEFAULT_MODEL: ${DEFAULT_MODEL:-minilm-l6-v2}
       DEFAULT_RERANK_MODEL: ${DEFAULT_RERANK_MODEL:-ms-marco-minilm-l6}
+      # Generation (M2 step 7)
+      LLM_URL: ${LLM_URL:-http://llm:8080}
+      GENERATE_MODEL: ${GENERATE_MODEL:-qwen2.5-0.5b-instruct-q4km}
+      GENERATE_ADMISSION_LIMIT: ${GENERATE_ADMISSION_LIMIT:-4}
+      GENERATE_MAX_TOKENS: ${GENERATE_MAX_TOKENS:-256}
+      GENERATE_DEFAULT_DEADLINE_MS: ${GENERATE_DEFAULT_DEADLINE_MS:-30000}
       DEFAULT_DEADLINE_MS: ${DEFAULT_DEADLINE_MS:-500}
       MAX_DEADLINE_MS: ${MAX_DEADLINE_MS:-30000}
       MIN_FORWARD_MS: ${MIN_FORWARD_MS:-10}
@@ -83,6 +89,21 @@ services:
     depends_on:
       - worker
       - redis
+
+  # Small LLM (M2 step 7): llama.cpp server with the registry's GGUF, fetched
+  # by `make model` into models/llm/. 2 threads for 2 CPUs (M2 Problem 1);
+  # 4 slots, matching the gateway's GENERATE_ADMISSION_LIMIT.
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp@sha256:f4f011fbe563d864a1cac994d9f12962c58ce6b2cc62eaf75da758a85e2fb6b2
+    command: ["-m", "/models/qwen2.5-0.5b-instruct-q4_k_m.gguf", "--host", "0.0.0.0", "--port", "8080",
+              "-t", "2", "-np", "4", "-c", "4096"]
+    volumes:
+      - ./models/llm:/models:ro
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1536m
 
   # Jaeger all-in-one (decision 2026-12-27): OTLP on 4318, UI on 16686.
   # Traces live in memory and are lost on restart.

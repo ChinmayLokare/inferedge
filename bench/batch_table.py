@@ -84,7 +84,9 @@ def main(write: bool) -> int:
     b.prepare_run_dir("batchtable")
     b.save_machine_info()
     table = measure()
-    (b.RUN_DIR / "table.json").write_text(json.dumps(table, indent=2), encoding="utf-8")
+    (b.RUN_DIR / "table.json").write_text(
+        json.dumps(table, indent=2), encoding="utf-8", newline="\n"
+    )
 
     lines = [
         f"Batch table: {table['model']} {table['version']}, {REPEATS} timed calls per size",
@@ -96,7 +98,7 @@ def main(write: bool) -> int:
         lines.append(
             f"| {size} | {t['median_ms']} | {t['p90_ms']} | {t['median_ms'] / int(size):.2f} |"
         )
-    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     b.append_machine_info(f"host memory at end: {b.host_memory()}")
     print("\n".join(lines))
 

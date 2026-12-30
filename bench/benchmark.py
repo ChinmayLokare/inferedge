@@ -698,7 +698,7 @@ def save_csv(
         newline="",
         encoding="utf-8",
     ) as file:
-        writer = csv.writer(file)
+        writer = csv.writer(file, lineterminator="\n")
 
         writer.writerow(
             [
@@ -871,6 +871,7 @@ def save_summary(
     SUMMARY_FILE.write_text(
         "\n".join(lines),
         encoding="utf-8",
+        newline="\n",
     )
 
 
@@ -1032,7 +1033,7 @@ def host_memory() -> str:
 
 
 def append_machine_info(line: str) -> None:
-    with MACHINE_FILE.open("a", encoding="utf-8") as file:
+    with MACHINE_FILE.open("a", encoding="utf-8", newline="\n") as file:
         file.write(line + "\n")
 
 
@@ -1118,7 +1119,7 @@ def save_machine_info() -> None:
         f"host memory at start: {host_memory()}",
     ]
 
-    MACHINE_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    MACHINE_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 def compose_config() -> tuple[str, str]:

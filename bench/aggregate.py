@@ -83,7 +83,7 @@ def main() -> int:
     print(table)
 
     if args.out:
-        args.out.write_text(table, encoding="utf-8")
+        args.out.write_text(table, encoding="utf-8", newline="\n")
 
     return 0
 

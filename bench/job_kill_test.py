@@ -101,7 +101,7 @@ def main(iterations: int) -> int:
         lines.append(line)
 
     lines += ["", f"passed {passed} of {iterations}"]
-    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     b.append_machine_info(f"host memory at end: {b.host_memory()}")
     print(lines[-1])
     return 0 if passed == iterations else 1

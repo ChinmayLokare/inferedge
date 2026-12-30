@@ -115,7 +115,7 @@ async def main(timeout_seconds: int) -> int:
         if fired_after
         else f"did not fire in {timeout_seconds} s",
     ]
-    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     b.append_machine_info(f"host memory at end: {b.host_memory()}")
     print("\n".join(lines))
     return 0 if fired_after else 1

@@ -130,7 +130,7 @@ async def main(rates: list[int]) -> None:
             )
 
     with (b.RUN_DIR / "sweep.csv").open("w", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
+        writer = csv.writer(file, lineterminator="\n")
         writer.writerow([f for f in StepResult.__dataclass_fields__])
         for r in results:
             writer.writerow([getattr(r, f) for f in StepResult.__dataclass_fields__])
@@ -157,7 +157,7 @@ async def main(rates: list[int]) -> None:
         else "sustainable throughput: none of the rates passed",
         f"peak succeeded/s: {max(r.achieved_rps for r in results):.1f}",
     ]
-    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (b.RUN_DIR / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     b.append_machine_info(f"host memory at end: {b.host_memory()}")
     print("\n".join(lines))
 

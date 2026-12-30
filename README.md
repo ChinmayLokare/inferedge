@@ -387,8 +387,8 @@ The Go gateway limits how many texts are in flight to the worker at once (M1 ste
 
 ```text
 INTERACTIVE_CAPACITY_RPS=99.9         # median of 3 rate sweeps (bench/sweep.py), M2 step 3
-ADMISSION_LATENCY_TARGET_MS=200
-# limit = ceil(99.9 x 0.2) = 20 texts in flight
+ADMISSION_LATENCY_TARGET_MS=100       # half the 200 ms SLO, which is for p99
+# limit = ceil(99.9 x 0.1) = 10 texts in flight
 ```
 
 Cache hits don't count, because they never reach the worker. When the limit is reached, new requests are rejected at once with:
@@ -810,7 +810,7 @@ Important environment variables:
 | `MAX_BATCH_SIZE` | `16` | Maximum inference batch size |
 | `MAX_WAIT_MS` | `10` | Maximum batching window |
 | `INTERACTIVE_CAPACITY_RPS` | `99.9` | Sustainable throughput from `bench/sweep.py`; admission input |
-| `ADMISSION_LATENCY_TARGET_MS` | `200` | Latency target; admission limit = capacity x target |
+| `ADMISSION_LATENCY_TARGET_MS` | `100` | Latency target; admission limit = capacity x target |
 | `ADMISSION_LIMIT` | unset | Optional override of the computed limit |
 
 ---

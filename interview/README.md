@@ -34,7 +34,7 @@ flowchart LR
     subgraph req["Request: 'Pump pressure dropped below threshold'"]
         r0["M0: /v1/inference<br/>29 ms inference, then a cache hit"] --> r1["M1: /v1/embed, 500 ms deadline,<br/>one trace across both services"] --> r2["M2: adaptive batch, gRPC<br/>(to measure)"]
     end
-    subgraph inc["Incident: MAX_WAIT_MS 10 → 500"]
+    subgraph inc["Incident: MAX_WAIT_MS raised to 500"]
         i0["M0: nothing notices"] --> i1["M1: latency SLO alert fires<br/>after 411 s"] --> i4["M4: Autopilot diagnoses<br/>and proposes revert_config"] --> i5["M5: scored in the eval suite"]
     end
 ```

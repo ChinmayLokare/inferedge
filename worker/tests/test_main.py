@@ -25,7 +25,8 @@ def test_infer_without_batching_returns_one_result_per_text(client, fake_model):
     assert response.status_code == 200
     results = response.json()["results"]
     assert [r["embedding"][0] for r in results] == [4.0, 3.0]
-    assert all(r["batch_size"] == 1 and r["queue_wait_ms"] == 0.0 for r in results)
+    # queue_wait_ms is the wait for an encode slot (M2 Problem 3): small, never negative.
+    assert all(r["batch_size"] == 1 and r["queue_wait_ms"] >= 0 for r in results)
     assert fake_model.batches == [["pump", "fan"]]
 
 
@@ -159,3 +160,38 @@ def test_lifespan_starts_and_stops_everything(monkeypatch, batching):
     assert processor.started and processor.stopped
     if batching == "true":
         assert main.batcher is not None and main.batcher._task is None  # stopped
+
+
+def test_unbatched_encodes_are_capped(monkeypatch, fake_model):
+    """At most WORKER_ENCODE_CONCURRENCY unbatched encodes run at once (M2 Problem 3)."""
+    import asyncio
+    import threading
+
+    running = 0
+    peak = 0
+    lock = threading.Lock()
+    original = fake_model.encode
+
+    def slow_encode(texts):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.05)
+        with lock:
+            running -= 1
+        return original(texts)
+
+    monkeypatch.setattr(fake_model, "encode", slow_encode)
+    monkeypatch.setattr(main, "model", fake_model)
+    monkeypatch.setattr(main, "batching_enabled", False)
+    monkeypatch.setattr(main, "encode_slots", asyncio.Semaphore(2))
+
+    async def run_many():
+        return await asyncio.gather(*(main._infer_texts([f"t{i}"], None) for i in range(6)))
+
+    results = asyncio.run(run_many())
+
+    assert len(results) == 6
+    assert peak == 2
+    assert any(r[0]["queue_wait_ms"] > 0 for r in results)

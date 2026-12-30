@@ -56,7 +56,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - Every change to serving behavior re-runs the benchmark. Every change to Autopilot prompts, menus or models re-runs the scenario suite.
 - Change infrastructure only through code: manifests, Helm, Terraform. Never `kubectl edit` or a cloud console.
   - One exception: `bench/benchmark.py` toggles `BATCHING_ENABLED` on the local cluster and restores it.
-- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc. Latest: [0010](docs/adr/0010-alternating-runs-on-compose.md).
+- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc. Latest: [0011](docs/adr/0011-work-conserving-batching.md).
 - **`docs/code-map.md` must match the code.** Update it in the same change; its checklist says when.
 - **`interview/` must match the code.**
   - Write `interview/M<n>-<name>.md` when a milestone is done, before its commit.
@@ -81,7 +81,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - **v1 baseline:** [bench/reports/baseline-v1.md](bench/reports/baseline-v1.md), 3 runs on 2026-12-27.
 
 **Decisions**
-- 2026-12-27: running example = the sentence "Pump pressure dropped below threshold" (request) and `MAX_WAIT_MS` raised from 10 to 500 in the ConfigMap (incident).
+- 2026-12-27: running example = the sentence "Pump pressure dropped below threshold" (request) and `MAX_WAIT_MS` raised from 10 to 500 in the ConfigMap (incident). Since 2026-12-29 the default is 0 (ADR-0011), so the incident is 0 → 500.
 - 2026-12-27: GNU make on Windows (winget `ezwinports.make`) so `make` targets match CI.
 - 2026-12-27: baselines use 3 repeat runs with median and range, after two identical runs differed 2.6x at 50 RPS.
 - 2026-12-27: v1's old benchmark numbers kept in `bench/reports/v1-historical/`, labelled as having no commit or hardware recorded.
@@ -91,7 +91,8 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-28: standing approval to push each `m1-*` step branch during M1.
 - 2026-12-29: benchmarks run on Docker Compose with alternating builds (ADR-0010); Kubernetes off in Docker Desktop, `%USERPROFILE%\.wslconfig` caps the WSL VM at 3 GB.
 - 2026-12-29: M2 plan approved (12 steps, design.md section 15). Kubernetes moves to k3d (lighter control plane, Traefik ingress); Argo CD in core mode; the small LLM is chosen by measurement.
-- 2026-12-29: admission capacity `INTERACTIVE_CAPACITY_RPS` 19.9 (median of 3 sweeps), limit 4 texts; trace sample ratio 0.1 (1.0 cost 10–20% under overload).
+- 2026-12-29: trace sample ratio 0.1 (1.0 cost 10–20% under overload).
+- 2026-12-29 (M2): `ORT_INTRA_OP_THREADS=1` (8 threads in a 1.5-CPU container were throttled); capacity 99.9 RPS, admission limit 20; batching default no wait (ADR-0011); M2 step 4 (feedback controller) dropped.
 
 ## 5. Commands
 

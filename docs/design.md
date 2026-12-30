@@ -216,6 +216,8 @@ wait        = 0                     if expected < 1 (nobody else is likely to ar
 - **Rules versus a feedback controller:** M2 starts with these rules and compares them against a feedback controller on the same benchmark. See the open questions.
 - **Acceptance:** at 10, 50 and 100 RPS it matches or beats the best fixed `MAX_WAIT_MS` setting on p95, at equal or better throughput.
 
+**Built in M2 step 3, and the result (ADR-0011):** the best fixed wait after the thread fix is 0 ms at every load. The rule above lost to it; a revised rule (also require the worker to have been busy at least 80% of the last second) matched it within the ranges but didn't beat it. Default: `BATCH_POLICY=fixed`, `MAX_WAIT_MS=0`; `BATCH_POLICY=adaptive` stays as an option. Open question 1 is answered for MiniLM (neither rules nor a controller can beat not waiting) and re-tested with the reranker.
+
 ### 7.5 Cache
 
 ```text
@@ -786,7 +788,7 @@ Networking and admission suit Go; model execution suits Python's ML ecosystem. g
 
 ## 18. Open questions
 
-1. **Adaptive batching:** the section 7.4 rules versus a feedback controller. Decide from M2 benchmarks.
+1. ~~**Adaptive batching**~~ **Answered for MiniLM 2026-12-29 (ADR-0011):** waiting doesn't pay after the thread fix; default no wait. Re-tested with the reranker in M2 step 6.
 2. **Small LLM:** which one gives acceptable tokens per second on the development machine's CPU.
 3. **Checkpointer database:** a Postgres pod in the `autopilot` namespace is assumed. Confirm memory headroom on the development machine.
 4. **Nightly CI feasibility:** whether the agent-system suite fits in a standard GitHub Actions runner's time and memory.
@@ -823,7 +825,7 @@ The running example used in every milestone's write-up has two parts.
 
 v1 today: the same sentence through `POST /v1/inference` on Docker Compose (2026-12-27) took 29 ms of inference on a miss, and the second call was a cache hit. Each milestone's interview doc records this request's values from real runs.
 
-**An incident.** `MAX_WAIT_MS` raised from 10 to 500 in the worker ConfigMap:
+**An incident.** `MAX_WAIT_MS` raised from its default (10 in M1, 0 since ADR-0011) to 500 in the worker ConfigMap:
 
 1. Batches wait up to 500 ms, interactive p95 passes 200 ms, and the fast-burn alert fires (7.10).
 2. The planner picks hypotheses from the menu, for example `config_regression`, `capacity` and `worker_health` (8.3).

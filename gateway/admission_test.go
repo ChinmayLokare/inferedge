@@ -31,12 +31,12 @@ func TestInitAdmissionLimit(t *testing.T) {
 		rps, target, override string
 		want                  int64
 	}{
-		{"defaults: 30 RPS x 200 ms", "", "", "", 6},
-		{"measured capacity", "40", "", "", 8},
+		{"defaults: 30 RPS x 100 ms", "", "", "", 3},
+		{"measured capacity", "40", "", "", 4},
 		{"latency target", "40", "500", "", 20},
 		{"override wins", "40", "500", "3", 3},
-		{"bad capacity falls back to default", "abc", "", "", 6},
-		{"negative capacity falls back to default", "-5", "", "", 6},
+		{"bad capacity falls back to default", "abc", "", "", 3},
+		{"negative capacity falls back to default", "-5", "", "", 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

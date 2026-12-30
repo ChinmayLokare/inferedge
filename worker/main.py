@@ -51,6 +51,11 @@ job_processor: JobProcessor | None = None
 
 batching_enabled = True
 
+# Without batching each request runs encode() in its own thread. More of them
+# at once than the CPU limit allows only slows all of them down (M2 Problem 3),
+# so at most WORKER_ENCODE_CONCURRENCY run at a time; the rest wait in order.
+encode_slots = asyncio.Semaphore(int(os.getenv("WORKER_ENCODE_CONCURRENCY", "2")))
+
 
 async def startup_event():
     global model
@@ -244,14 +249,16 @@ async def _infer_texts(
             DEADLINE_DROPPED_TOTAL.labels(lane=lane, stage="arrival").inc()
             raise DeadlineExceeded()
 
-        start = time.perf_counter()
-
-        embeddings = await asyncio.to_thread(
-            model.encode,
-            cleaned_texts,
-        )
-
-        inference_ms = (time.perf_counter() - start) * 1000
+        waited_from = time.perf_counter()
+        async with encode_slots:
+            # The deadline may pass while waiting for a slot.
+            if expired(deadline):
+                DEADLINE_DROPPED_TOTAL.labels(lane=lane, stage="queue").inc()
+                raise DeadlineExceeded()
+            start = time.perf_counter()
+            embeddings = await asyncio.to_thread(model.encode, cleaned_texts)
+            inference_ms = (time.perf_counter() - start) * 1000
+        queue_wait_ms = (start - waited_from) * 1000
 
         results = [
             {
@@ -261,7 +268,7 @@ async def _infer_texts(
                     inference_ms,
                     3,
                 ),
-                "queue_wait_ms": 0.0,
+                "queue_wait_ms": round(queue_wait_ms, 3),
             }
             for index in range(len(cleaned_texts))
         ]

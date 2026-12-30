@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultCapacityRPS     = 30.0 // replaced by the sweep result in the ConfigMap
-	defaultLatencyTargetMS = 200  // interactive latency SLO, design.md section 7.10
+	defaultLatencyTargetMS = 100  // average-latency budget: half the 200 ms p99 SLO (M2 Problem 3)
 	// Bulk has a 30 s deadline and yields to interactive in the worker, so
 	// its limit only bounds memory and queue length, not latency.
 	defaultBulkAdmissionLimit = 64

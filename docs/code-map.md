@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-29 (M2 step 2, branch `m2-batch-table`).
+Last checked against the code: 2026-12-29 (M2 step 3, branch `m2-adaptive-batcher`).
 
 ## 1. Services and their dependencies
 
@@ -104,10 +104,11 @@ classDiagram
 |---|---|
 | [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
 | [tracing.py](../worker/tracing.py) | `init_tracing` (FastAPI instrumentation when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), `span` (child span; no-op when off) |
+| [batch_policy.py](../worker/batch_policy.py) | `adaptive_wait` (design 7.4 rule plus a utilization check), `BatchTable` (from [models/batch_table.yaml](../models/batch_table.yaml)), `ArrivalRate`, `Utilization`; no framework imports |
 | [deadline.py](../worker/deadline.py) | `parse_deadline` (header to a `time.monotonic()` deadline), `expired`, `will_miss`, `ewma`, `DeadlineExceeded`; no framework imports |
 | [model.py](../worker/model.py) | `EmbeddingModel(verify=True)` (loads the registry entry `MODEL_NAME`, verifies checksums unless `verify=False`, loads tokenizer from a local folder, ONNX session with `ORT_INTRA_OP_THREADS` threads (default 1), returns float32), `REGISTRY_PATH`, `MODEL_NAME`, `INTRA_OP_THREADS` |
 | [registry.py](../worker/registry.py) | `load_entry`, `verify_artifacts`, `sha256_file`, `ModelEntry`, `RegistryError`; no framework imports |
-| [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline, lane)`; one deque per lane; `pick_lane` chooses interactive first and bulk every `BULK_EVERY_N`-th batch when both wait; lanes never share a batch, and an interactive arrival ends a filling bulk batch; expired items are dropped on arrival, when taken from a queue, and once more before inference, together with items that can't finish within `expected_inference_seconds` while other work waits), `BatchItem` (with `deadline`, `lane`), `drop_expired`, `pick_lane`, `INTERACTIVE`, `BULK` |
+| [batcher.py](../worker/batcher.py) | `DynamicBatcher` (`infer(text, deadline, lane)`; `BATCH_POLICY` fixed (wait up to `MAX_WAIT_MS`, default 0) or adaptive; one deque per lane; `pick_lane` chooses interactive first and bulk every `BULK_EVERY_N`-th batch when both wait; lanes never share a batch, and an interactive arrival ends a filling bulk batch; expired items are dropped on arrival, when taken from a queue, and once more before inference, together with items that can't finish within `expected_inference_seconds` while other work waits), `BatchItem` (with `deadline`, `lane`), `drop_expired`, `pick_lane`, `INTERACTIVE`, `BULK` |
 | [jobs.py](../worker/jobs.py) | `JobProcessor` (`ensure_group`, `read_once` (XREADGROUP), `reap_once` (XAUTOCLAIM after `JOB_CLAIM_IDLE_MS`), `handle` (count attempt, skip if completed, embed, write, then XACK; bury at `JOB_MAX_ATTEMPTS`), `embed` (batcher bulk lane)); `STREAM`, `DEAD_STREAM`, `GROUP` |
 | [metrics.py](../worker/metrics.py) | Prometheus metric objects (section 4) |
 | [tests/](../worker/tests/) | `conftest.FakeModel`; tests for the batcher, HTTP endpoints and jobs |
@@ -157,7 +158,7 @@ sequenceDiagram
         G->>W: POST /infer {"texts": [misses only], "lane"}, X-Deadline-Unix-Ms (context ends at the deadline)
         alt BATCHING_ENABLED
             W->>B: infer(text, deadline, lane) per text; lane queue; waits on Futures
-            B->>M: encode(batch) once 16 items or 10 ms
+            B->>M: encode(batch) once 16 items or MAX_WAIT_MS (default 0: as soon as the worker is free)
         else
             W->>M: encode(texts) in a thread
         end
@@ -244,6 +245,7 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | worker | `inferedge_queue_depth` | gauge | `lane` |
 | worker | `inferedge_queue_wait_seconds` | histogram | `lane`, `model` |
 | worker | `inferedge_batch_size` | histogram (1 to 64) | `model`, `lane` |
+| worker | `inferedge_batch_wait_chosen_seconds` | histogram | `model` (adaptive policy only) |
 
 ### Kubernetes (Docker Desktop, [deploy/k8s/](../deploy/k8s/))
 

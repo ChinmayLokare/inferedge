@@ -31,3 +31,6 @@ Thumbs.db
 # Benchmark temporary output
 bench/results/
 bench/tmp/
+# LLM weights (M2 step 7): fetched by model/fetch_llm.py, never committed
+models/llm/
+*.gguf

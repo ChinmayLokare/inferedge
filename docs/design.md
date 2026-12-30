@@ -277,6 +277,8 @@ A model registry file (`models/registry.yaml`) lists each model with its:
 | A cross-encoder reranker     | rerank   | ONNX Runtime     |
 | A small quantized LLM (GGUF) | generate | llama.cpp server |
 
+**Built in M2 step 7:** the LLM `smollm2-360m-instruct-q8` on llama.cpp (pinned by image digest; `deploy/k8s/llm.yaml` downloads the GGUF at the pinned revision and checks its sha256); `POST /v1/generate` streams server-sent events, with its own admission gate (4 streams) and the request deadline bounding the stream (default 30 s).
+
 **Built in M2 step 6:** the reranker `ms-marco-minilm-l6` (cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0) through the registry with its own export and parity gate; `POST /v1/rerank` over HTTP and gRPC; each passage counts as one unit of admission. Its batch-cost curve (6.75 ms for 1 pair, about 4.6 ms per pair from 5) is flatter than MiniLM's, so it runs without cross-request batching too (ADR-0011).
 
 How each model is measured:
@@ -791,7 +793,7 @@ Networking and admission suit Go; model execution suits Python's ML ecosystem. g
 ## 18. Open questions
 
 1. ~~**Adaptive batching**~~ **Answered for MiniLM 2026-12-29 (ADR-0011):** waiting doesn't pay after the thread fix; default no wait. Re-tested with the reranker in M2 step 6.
-2. **Small LLM:** which one gives acceptable tokens per second on the development machine's CPU.
+2. ~~**Small LLM**~~ **Answered 2026-12-30:** SmolLM2-360M-Instruct Q8_0 on llama.cpp, the fastest of three Apache-2.0 candidates with unique prompts ([bench/reports/m2-step7-small-llm.md](../bench/reports/m2-step7-small-llm.md)).
 3. **Checkpointer database:** a Postgres pod in the `autopilot` namespace is assumed. Confirm memory headroom on the development machine.
 4. **Nightly CI feasibility:** whether the agent-system suite fits in a standard GitHub Actions runner's time and memory.
 5. ~~**Metric names**~~ **Decided 2026-12-27:** keep v1 metric names; only new metrics (7.10) get the `inferedge_` prefix, so baseline queries keep working.

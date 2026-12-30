@@ -36,3 +36,13 @@
 - **What:** the cross-encoder reranker through the registry, with its own export and parity gate (max difference from PyTorch 0.0000048, same ranking), served as `POST /v1/rerank` ([bench/reports/m2-step6-reranker.md](../bench/reports/m2-step6-reranker.md)).
 - **Batching:** its cost per pair flattens even sooner than MiniLM's (6.75 ms for 1, about 4.6 ms from 5 on), and each request already batches its own passages, so no waiting is right for both models.
 - **Load:** with 10 passages per request it sustains about 6.5 requests per second (65 passages per second) at a p95 of about 165 ms; admission rejects the rest at once.
+
+### Problem 4: The LLM benchmark measured a cache 🗃️
+- **Symptom:** the first LLM benchmark showed Qwen2.5-0.5B answering in 32 ms to the first token and picked it. Through the gateway, the same model took 0.5 to 3.3 s to the first token.
+- **Cause:** llama.cpp caches each slot's prompt. The benchmark sent the same prompt every time, so most requests only processed one new token (37 to 63 ms in llama.cpp's log). A new 52-token prompt took about 1.4 s.
+- **Fix:** every benchmark request now starts with a different line, so the cache can't skip the prompt. The re-run flipped the choice to SmolLM2-360M, the fastest at 1, 4 and 8 streams (at 4 streams: 20.0 tokens/s per stream and 40.2 in total against 15.7 and 36.0; first token 850 against 1,089 ms) ([bench/reports/m2-step7-small-llm.md](../bench/reports/m2-step7-small-llm.md)).
+- **Lesson:** a benchmark that repeats one input measures the system's caches, not the system. The embedding benchmark already used unique texts for this reason; the LLM one has to as well.
+
+### Result: generation streams, with its own limit 💬
+- **What:** `POST /v1/generate` proxies llama.cpp's streaming endpoint as server-sent events, with a separate admission gate of 4 streams and the request deadline bounding the stream.
+- **Result:** through the gateway, one request streams at 30 to 36 tokens/s; four at once get about 20 tokens/s each; a fifth is rejected immediately.

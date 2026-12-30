@@ -1,0 +1,1 @@
+NOT USED: every request repeated one prompt, so llama.cpp prompt-cache hits made time to first token look like ~30 ms. See ../m2-step7-small-llm.md and M2 Problem 4.

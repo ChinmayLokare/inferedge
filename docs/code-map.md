@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-29 (M2 step 6, branch `m2-reranker`).
+Last checked against the code: 2026-12-30 (M2 step 7, branch `m2-small-llm`).
 
 ## 1. Services and their dependencies
 
@@ -13,6 +13,7 @@ flowchart LR
     gw -->|"POST /infer (JSON) or gRPC Worker.Infer :50051<br/>(WORKER_TRANSPORT)"| wk["worker (Python, FastAPI + grpc.aio)<br/>:8000, :50051"]
     gw -->|"cache:*, job:*, XADD jobs:stream"| redis[("Redis 7.4")]
     wk -->|"XREADGROUP / XAUTOCLAIM jobs:stream, XACK, job:*"| redis
+    gw -->|"POST /v1/chat/completions (stream)"| llm["llm: llama.cpp<br/>SmolLM2-360M Q8"]
     gw -->|"OTLP/HTTP traces"| jaeger["Jaeger 2.23 all-in-one<br/>UI :16686"]
     wk -->|"OTLP/HTTP traces"| jaeger
     prom["Prometheus 3.17"] -->|scrape /metrics| gw
@@ -38,10 +39,11 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 
 | File | Functions | Types and globals |
 |---|---|---|
-| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/rerank`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
+| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/rerank`, `/v1/generate`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS` (100 ms average budget)) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
 | [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
 | [slo.go](../gateway/slo.go) | `observe` (wraps the writer; `done` records duration and count), `outcomeOf` | `observedWriter` (status; `writeAPIError` sets the error code), `requestDuration`, `requestsTotal` |
+| [generate.go](../gateway/generate.go) | `generateHandler` (`POST /v1/generate`), `streamGeneration` (proxies llama.cpp `/v1/chat/completions` stream as SSE; deadline or disconnect cancels upstream), `initGenerate` | `GenerateRequest`, `llmClient`, `generateModel` (`GENERATE_MODEL`), gate `generate` (`GENERATE_ADMISSION_LIMIT`, 4), metrics `inferedge_generate_first_token_seconds`, `inferedge_generate_tokens_total` |
 | [rerank.go](../gateway/rerank.go) | `rerankHandler` (`POST /v1/rerank`), `rerankPassages` (deadline, admission per passage, worker call), `rerankGRPC`, `initRerank` | `RerankRequest`, `RerankResponse`, `workerRerank`, `defaultRerankModel` (`DEFAULT_RERANK_MODEL`) |
 | [grpcclient.go](../gateway/grpcclient.go) | `initGRPC` (`WORKER_TRANSPORT` http or grpc, `WORKER_GRPC_ADDR`), `callWorkerGRPC` (same results and errors as HTTP; deadline from the context, trace context via otelgrpc) | `workerTransportMode`, `grpcConn`, `grpcWorker` |
 | [gen/inferedgev1/](../gateway/gen/inferedgev1/) | generated from [proto/inferedge/v1/worker.proto](../proto/inferedge/v1/worker.proto) by `make proto` | |
@@ -124,6 +126,7 @@ classDiagram
 |---|---|
 | [model/export_onnx.py](../model/export_onnx.py) | `main()`: exports the registry's pinned revision to `model/minilm.onnx`, `minilm.onnx.data` and `model/tokenizer/` |
 | [model/registry_tool.py](../model/registry_tool.py) | `check` / `update` the sha256 values in [models/registry.yaml](../models/registry.yaml); exit 1 on mismatch |
+| [model/fetch_llm.py](../model/fetch_llm.py) | Downloads candidate GGUFs ([models/llm_candidates.yaml](../models/llm_candidates.yaml)) at pinned revisions into `models/llm/` |
 | [model/export_reranker.py](../model/export_reranker.py) | exports the reranker entry to `model/reranker.onnx` (+ `.data`) and `model/reranker_tokenizer/` |
 | [model/verify_reranker_parity.py](../model/verify_reranker_parity.py) | PyTorch logits vs the worker's `RerankModel.score`; max difference and same ranking ([model/parity.toml](../model/parity.toml) `[rerank]`) |
 | [model/verify_parity.py](../model/verify_parity.py) | `main() -> int`: PyTorch vs the worker's own `EmbeddingModel(verify=False).encode`, thresholds from [model/parity.toml](../model/parity.toml), exit 1 on failure |
@@ -131,6 +134,7 @@ classDiagram
 | [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching` (k8s ConfigMap or compose recreate, `BENCH_PLATFORM`), `flush_redis`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` (+ `host_memory`), `prepare_run_dir(label)`; `BENCH_DEPLOYED_COMMIT` |
 | [bench/ab_compose.sh](../bench/ab_compose.sh) | Alternating runs of tagged image sets on compose (ADR-0010) |
 | [bench/sweep.py](../bench/sweep.py) | Rate sweep: sustainable throughput for admission |
+| [bench/llm_bench.py](../bench/llm_bench.py) | Runs each LLM candidate in the pinned llama.cpp image; first token and tokens/s at 1, 4, 8 streams (unique prompts) |
 | [bench/batch_table.py](../bench/batch_table.py) | Times `encode` per batch size inside the compose worker; `--write` updates [models/batch_table.yaml](../models/batch_table.yaml) |
 | [bench/job_kill_test.py](../bench/job_kill_test.py) | Kills the compose worker mid-job and checks no job is lost |
 | [bench/slo_incident_check.py](../bench/slo_incident_check.py) | Sends traffic and waits for `InteractiveLatencyBurnRateFast` (the `MAX_WAIT_MS` incident) |

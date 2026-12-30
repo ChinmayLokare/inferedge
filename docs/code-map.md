@@ -39,7 +39,7 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 | File | Functions | Types and globals |
 |---|---|---|
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
-| [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS`) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
+| [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS` (100 ms average budget)) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
 | [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
 | [slo.go](../gateway/slo.go) | `observe` (wraps the writer; `done` records duration and count), `outcomeOf` | `observedWriter` (status; `writeAPIError` sets the error code), `requestDuration`, `requestsTotal` |
 | [tracing.go](../gateway/tracing.go) | `initTracing` (OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO`), `traced` (otelhttp server span per route), `tracedTransport` (client span + `traceparent`), `requestIDFrom` (trace ID as `request_id`), `annotate` | |
@@ -102,7 +102,7 @@ classDiagram
 
 | File | What it holds |
 |---|---|
-| [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
+| [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `encode_slots` (at most `WORKER_ENCODE_CONCURRENCY` unbatched encodes at once); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
 | [tracing.py](../worker/tracing.py) | `init_tracing` (FastAPI instrumentation when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), `span` (child span; no-op when off) |
 | [batch_policy.py](../worker/batch_policy.py) | `adaptive_wait` (design 7.4 rule plus a utilization check), `BatchTable` (from [models/batch_table.yaml](../models/batch_table.yaml)), `ArrivalRate`, `Utilization`; no framework imports |
 | [deadline.py](../worker/deadline.py) | `parse_deadline` (header to a `time.monotonic()` deadline), `expired`, `will_miss`, `ewma`, `DeadlineExceeded`; no framework imports |

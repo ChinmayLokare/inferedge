@@ -19,3 +19,10 @@
 - **Second try:** wait only when the worker was busy at least 80% of the last second. That matched 0 ms within the ranges but was 14% lower at 100 RPS, because saturation is exactly when it waits.
 - **Decision (ADR-0011):** no wait by default; the adaptive policy stays as an option for heavier models, to be re-tested with the reranker. Step 4 (a feedback controller) was dropped: nothing to win for this model.
 - **Lesson:** measure the baseline before building the clever version. The gate's "best fixed setting" was the surprise, and it decided the design.
+
+### Problem 3: A higher admission limit broke the unbatched mode 🧯
+- **Symptom:** step 3 raised the admission limit from 4 to 20 (capacity 99.9 RPS x 0.2 s). Against step 2's settings, unbatched mode collapsed: at 50 RPS successful requests per second fell from 48.9 to 15.3 with 69% failing, and at 100 RPS from 48.8 to 7.2. With batching, the p95 at 50 RPS rose from 64 to 239 ms ([bench/reports/m2-step3-adaptive-batcher.md](../bench/reports/m2-step3-adaptive-batcher.md)).
+- **Cause 1:** without batching the worker runs each request in its own thread. Twenty at once on 1.5 CPUs slowed every one of them past the 500 ms deadline: M1 Problem 12 again, inside the worker.
+- **Cause 2:** Little's law with the latency *target* as the time per request lets the queue fill the whole target, so the p95 lands above it. The 200 ms SLO is for p99.
+- **Fix:** the worker runs at most `WORKER_ENCODE_CONCURRENCY` (2) unbatched encodes at once and checks the deadline after waiting for a slot; admission uses an average-latency budget of 100 ms (half the SLO), so the limit is 10.
+- **Result:** against step 2's settings, unbatched 50 RPS went back to 49.7 successful per second (step 2: 48.9) and 100 RPS to 52.3 (41.6); batched rows overlap step 2 ([bench/reports/m2-step3-adaptive-batcher.md](../bench/reports/m2-step3-adaptive-batcher.md)).

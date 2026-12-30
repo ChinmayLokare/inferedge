@@ -6,10 +6,17 @@ fixed:    always wait up to MAX_WAIT_MS for the batch to fill (v1 behaviour).
 adaptive: after the first item arrives,
             expected arrivals = arrival rate x max_wait
             wait = 0                   if expected arrivals < 1
+                 = 0                   if the worker was busy less than
+                                       MIN_UTILIZATION of the last second
                  = min(max_wait, slack) otherwise
           where slack = earliest deadline in the batch - now - expected
           inference time for the batch it would become. The batch still
           stops early when it reaches max_batch_size.
+
+The utilization check was added after the design's rule failed the M2
+step 3 gate (M2 Problem 2): waiting leaves the worker idle, and under load
+batches form on their own while the previous batch runs. Waiting only pays
+when the worker is nearly saturated, so a bigger batch saves CPU it needs.
 """
 
 import math
@@ -55,6 +62,33 @@ class BatchTable:
         return next(ms for s, ms in self.ms_by_size.items() if s >= size)
 
 
+# Wait only when the worker was busy at least this share of the last second.
+MIN_UTILIZATION = 0.8
+
+
+class Utilization:
+    """Share of a sliding window (default 1 s) the worker spent in inference."""
+
+    def __init__(self, window_seconds: float = 1.0):
+        self.window = window_seconds
+        self.busy: deque[tuple[float, float]] = deque()
+
+    def record(self, start: float, end: float) -> None:
+        self.busy.append((start, end))
+        self._trim(end)
+
+    def share(self, now: float | None = None) -> float:
+        now = time.monotonic() if now is None else now
+        self._trim(now)
+        since = now - self.window
+        total = sum(min(end, now) - max(start, since) for start, end in self.busy if end > since)
+        return max(0.0, min(1.0, total / self.window))
+
+    def _trim(self, now: float) -> None:
+        while self.busy and self.busy[0][1] < now - self.window:
+            self.busy.popleft()
+
+
 class ArrivalRate:
     """Arrivals per second over a sliding window (default 1 s)."""
 
@@ -85,6 +119,8 @@ def adaptive_wait(
     max_wait: float,
     max_batch: int,
     table: BatchTable,
+    utilization: float = 1.0,
+    min_utilization: float = MIN_UTILIZATION,
 ) -> float:
     """Seconds to keep the batch open from now (0 = run it now)."""
     if batch_size >= max_batch:
@@ -92,6 +128,8 @@ def adaptive_wait(
     expected_arrivals = arrival_rate * max_wait
     if expected_arrivals < 1:
         return 0.0  # nobody else is likely to arrive in time
+    if utilization < min_utilization:
+        return 0.0  # the worker has spare time: waiting would only idle it
     if earliest_deadline is None:
         return max_wait
     grown = min(max_batch, batch_size + math.floor(expected_arrivals))

@@ -14,7 +14,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from batch_policy import ArrivalRate, BatchTable, adaptive_wait
+from batch_policy import ArrivalRate, BatchTable, Utilization, adaptive_wait
 from deadline import DeadlineExceeded, ewma, expired, will_miss
 from metrics import (
     BATCH_WAIT_CHOSEN_SECONDS,
@@ -101,6 +101,7 @@ class DynamicBatcher:
         self.policy = policy
         self.table = table
         self.rates = {lane: ArrivalRate() for lane in LANES}
+        self.utilization = Utilization()
 
         self.queues: dict[str, deque[BatchItem]] = {lane: deque() for lane in LANES}
         self._arrived = asyncio.Event()
@@ -190,6 +191,7 @@ class DynamicBatcher:
             max_wait=self.max_wait_seconds,
             max_batch=self.max_batch_size,
             table=self.table,
+            utilization=self.utilization.share(),
         )
 
     async def _batch_loop(self):
@@ -254,6 +256,8 @@ class DynamicBatcher:
 
             inference_seconds = time.perf_counter() - start
             inference_ms = inference_seconds * 1000
+            ended = time.monotonic()
+            self.utilization.record(ended - inference_seconds, ended)
 
             self.expected_inference_seconds = ewma(
                 self.expected_inference_seconds, inference_seconds, INFERENCE_EWMA_ALPHA

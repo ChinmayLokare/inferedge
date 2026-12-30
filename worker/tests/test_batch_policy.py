@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from batch_policy import ArrivalRate, BatchTable, adaptive_wait
+from batch_policy import ArrivalRate, BatchTable, Utilization, adaptive_wait
 from batcher import DynamicBatcher
 
 TABLE = BatchTable({1: 10.0, 2: 12.0, 4: 16.0, 8: 24.0})  # ms, made up
@@ -102,3 +102,20 @@ def test_adaptive_needs_a_table(fake_model):
         DynamicBatcher(fake_model, policy="adaptive")  # type: ignore[arg-type]
     with pytest.raises(ValueError):
         DynamicBatcher(fake_model, policy="magic")  # type: ignore[arg-type]
+
+
+def test_spare_worker_time_means_no_wait():
+    # Busy, plenty of slack, but the worker was idle half the last second.
+    assert adaptive_wait(0.0, 1, 10.0, 500, 0.010, 8, TABLE, utilization=0.5) == 0.0
+    assert adaptive_wait(0.0, 1, 10.0, 500, 0.010, 8, TABLE, utilization=0.9) == pytest.approx(
+        0.010
+    )
+
+
+def test_utilization_window():
+    u = Utilization(window_seconds=1.0)
+    u.record(0.0, 0.3)
+    u.record(0.5, 0.7)
+    assert u.share(now=1.0) == pytest.approx(0.5)
+    # Window 0.4 to 1.4 holds only the busy stretch 0.5 to 0.7.
+    assert u.share(now=1.4) == pytest.approx(0.2)

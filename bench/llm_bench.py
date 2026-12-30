@@ -42,6 +42,17 @@ PROMPT = (
 )
 LLM_DIR = b.REPO_DIR / "models" / "llm"
 
+# Every request gets a different first line, so llama.cpp's per-slot prompt
+# cache can't skip the prompt: the first version of this benchmark repeated
+# one prompt and measured 32 ms to first token, a cache hit (M2 Problem 4).
+_request_number = 0
+
+
+def unique_prompt() -> str:
+    global _request_number
+    _request_number += 1
+    return f"Ticket {_request_number}. {PROMPT}"
+
 
 def docker(*args: str) -> str:
     return subprocess.run(
@@ -72,7 +83,7 @@ async def wait_healthy(session: aiohttp.ClientSession, timeout: float = 180) -> 
 
 async def one_stream(session: aiohttp.ClientSession, extra: dict) -> dict:
     body = {
-        "messages": [{"role": "user", "content": PROMPT}],
+        "messages": [{"role": "user", "content": unique_prompt()}],
         "max_tokens": MAX_TOKENS,
         "stream": True,
         "temperature": 0,  # deterministic output for comparison

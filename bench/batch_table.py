@@ -12,8 +12,13 @@ encode() for batch sizes 1 to MAX_BATCH, and writes:
 Each size is timed REPEATS times after WARMUP calls; the table keeps the
 median and the p90. Texts are 6 to 12 words, like the benchmark's.
 
+With --rerank it times the reranker instead: RerankModel.score(query,
+passages) for 1 to MAX_BATCH passages (M2 step 6), to see whether batching
+pays more for a heavier model (design open question 1). --write is for the
+embedding table only.
+
 Usage:
-  BENCH_PLATFORM=compose .venv/Scripts/python bench/batch_table.py [--write]
+  BENCH_PLATFORM=compose .venv/Scripts/python bench/batch_table.py [--write | --rerank]
 """
 
 import json
@@ -50,9 +55,18 @@ print(json.dumps(out))
 """
 
 
-def measure() -> dict:
+# The same timing loop for the reranker: one query, n passages.
+RERANK_PROBE = (
+    PROBE.replace("from model import EmbeddingModel", "from model import RerankModel")
+    .replace("m = EmbeddingModel()", "m = RerankModel()")
+    .replace("m.encode(texts(n, w))", "m.score('pump pressure dropped', texts(n, w))")
+    .replace("m.encode(texts(n, r))", "m.score('pump pressure dropped', texts(n, r))")
+)
+
+
+def measure(probe: str = PROBE) -> dict:
     result = subprocess.run(
-        ["docker", "compose", "exec", "-T", "-w", "/app/worker", "worker", "python", "-c", PROBE],
+        ["docker", "compose", "exec", "-T", "-w", "/app/worker", "worker", "python", "-c", probe],
         cwd=b.REPO_DIR,
         capture_output=True,
         text=True,
@@ -78,12 +92,14 @@ def to_yaml(table: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(write: bool) -> int:
+def main(write: bool, rerank: bool = False) -> int:
     if b.PLATFORM != "compose":
         raise SystemExit("set BENCH_PLATFORM=compose (the probe runs in the compose worker)")
-    b.prepare_run_dir("batchtable")
+    if rerank and write:
+        raise SystemExit("--write is for the embedding table only")
+    b.prepare_run_dir("reranktable" if rerank else "batchtable")
     b.save_machine_info()
-    table = measure()
+    table = measure(RERANK_PROBE if rerank else PROBE)
     (b.RUN_DIR / "table.json").write_text(
         json.dumps(table, indent=2), encoding="utf-8", newline="\n"
     )
@@ -110,4 +126,4 @@ def main(write: bool) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main("--write" in sys.argv[1:]))
+    sys.exit(main("--write" in sys.argv[1:], "--rerank" in sys.argv[1:]))

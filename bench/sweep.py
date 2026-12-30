@@ -23,6 +23,7 @@ Usage: .venv/Scripts/python bench/sweep.py [rate ...]
 
 import asyncio
 import csv
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -30,7 +31,11 @@ from dataclasses import dataclass
 import aiohttp
 import benchmark as b
 
-EMBED_URL = b.TARGET_URL.rsplit("/v1/", 1)[0] + "/v1/embed"
+# SWEEP_ENDPOINT=rerank sweeps POST /v1/rerank instead, with
+# SWEEP_PASSAGES passages per request (M2 step 6).
+ENDPOINT = os.getenv("SWEEP_ENDPOINT", "embed")
+PASSAGES = int(os.getenv("SWEEP_PASSAGES", "10"))
+EMBED_URL = b.TARGET_URL.rsplit("/v1/", 1)[0] + f"/v1/{ENDPOINT}"
 DEFAULT_RATES = [10, 15, 20, 25, 30, 35, 40, 45, 50, 60]
 STEP_SECONDS = 20
 SWEEP_DEADLINE_MS = 30000
@@ -53,9 +58,15 @@ class StepResult:
 async def send(session: aiohttp.ClientSession, text: str) -> tuple[int, float]:
     start = time.perf_counter()
     try:
-        async with session.post(
-            EMBED_URL, json={"texts": [text], "deadline_ms": SWEEP_DEADLINE_MS}
-        ) as response:
+        if ENDPOINT == "rerank":
+            body = {
+                "query": text,
+                "passages": [f"{text} passage {i} about valves and pumps" for i in range(PASSAGES)],
+                "deadline_ms": SWEEP_DEADLINE_MS,
+            }
+        else:
+            body = {"texts": [text], "deadline_ms": SWEEP_DEADLINE_MS}
+        async with session.post(EMBED_URL, json=body) as response:
             await response.read()
             return response.status, (time.perf_counter() - start) * 1000
     except Exception:
@@ -109,7 +120,7 @@ def sustainable(results: list[StepResult]) -> StepResult | None:
 
 
 async def main(rates: list[int]) -> None:
-    b.prepare_run_dir("sweep")
+    b.prepare_run_dir("sweep" if ENDPOINT == "embed" else f"{ENDPOINT}sweep")
     b.save_machine_info()
 
     timeout = aiohttp.ClientTimeout(total=b.REQUEST_TIMEOUT_SECONDS)

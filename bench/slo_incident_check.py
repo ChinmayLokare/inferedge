@@ -1,8 +1,9 @@
 """Does the SLO alert catch the running-example incident?
 
 The incident (CLAUDE.md decisions, 2026-12-27): someone raises the batching
-wait MAX_WAIT_MS from its default (0 since ADR-0011; 10 in M1) to 500. Each batch then waits up to 500 ms for more
-items, so at light load most interactive requests take longer than the
+wait MAX_WAIT_MS from its default (0 since ADR-0011; 10 in M1) to 500. Each
+batch then waits up to 500 ms for more items, so at light load most
+interactive requests take longer than the
 200 ms latency SLO, and InteractiveLatencyBurnRateFast should fire.
 
 Run against the compose stack after recreating the worker with the bad value:

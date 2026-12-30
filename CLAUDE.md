@@ -40,7 +40,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 | Worker | Python 3.12, FastAPI, ONNX Runtime 1.32 | Direct access to tokenizers and ONNX Runtime |
 | Cache, queue | Redis 7.4 | Already in the stack; Streams replace the list queue in M1 |
 | Metrics | Prometheus 3.17 | Explains why latency changes |
-| Platform | Kubernetes on Docker Desktop | Local first, no cloud cost |
+| Platform | Kubernetes on k3d (k3s), Helm chart `charts/inferedge`; benchmarks on Docker Compose | Local first, no cloud cost; fits 7.9 GB (ADR-0010, ADR-0012) |
 
 **Tools**
 - **Go:** `gofmt`, `go vet`, `golangci-lint` v2.16 (config in [.golangci.yml](.golangci.yml)), table-driven tests with `testing`.
@@ -56,7 +56,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - Every change to serving behavior re-runs the benchmark. Every change to Autopilot prompts, menus or models re-runs the scenario suite.
 - Change infrastructure only through code: manifests, Helm, Terraform. Never `kubectl edit` or a cloud console.
   - One exception: `bench/benchmark.py` toggles `BATCHING_ENABLED` on the local cluster and restores it.
-- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc. Latest: [0011](docs/adr/0011-work-conserving-batching.md).
+- Record significant decisions as a short ADR in `docs/adr/NNNN-title.md`, numbered after ADR-8 in the design doc. Latest: [0012](docs/adr/0012-k3d-and-helm.md).
 - **`docs/code-map.md` must match the code.** Update it in the same change; its checklist says when.
 - **`interview/` must match the code.**
   - Write `interview/M<n>-<name>.md` when a milestone is done, before its commit.
@@ -103,7 +103,8 @@ make model                     # export MiniLM (pinned revision) + tokenizer, pa
 .venv/Scripts/python model/registry_tool.py update   # after an intended new export: bump version in models/registry.yaml first
 make up                        # Docker Compose stack: gateway, worker, Redis, Prometheus (needs make model)
 make down                      # stop the Compose stack
-make deploy                    # build images and deploy to local Docker Desktop Kubernetes only
+make cluster                   # create the local k3d cluster (stop the compose stack first; Traefik on localhost:8088)
+make deploy                    # build images, import into k3d, helm upgrade --install charts/inferedge (k3d-inferedge only)
 make lint                      # gofmt, go vet, golangci-lint, ruff check, ruff format --check
 make fmt                       # format Go and Python in place
 make typecheck                 # Pyright
@@ -132,4 +133,5 @@ Autopilot scenario commands get added in M4 and M5.
 - **Benchmark says PRE-FLIGHT FAILED for :9091:** start the Prometheus port-forward above (Kubernetes), or use `BENCH_PLATFORM=compose` with `BENCH_PROMETHEUS_URL=http://localhost:9090`.
 - **An alert is still firing on a fresh compose Prometheus:** `--force-recreate` keeps its anonymous data volume. Use `docker compose up -d --force-recreate -V prometheus`.
 - **Benchmark slower everywhere, even at 10 RPS:** check free memory first (`host memory` in each run's `machine.txt`). Under about 500 MB free the laptop pages and every number gets worse. Close apps, then compare against a control: deploy the old images and the new ones in turn and set `BENCH_DEPLOYED_COMMIT` (see `bench/reports/m1-step3-cache-key.md`).
-- **ingress-nginx is retired upstream** (last release 2026-03-19). Fine for local work; choose a replacement when the Helm chart is built in M2.
+- **kubectl can't reach a new k3d cluster (host.docker.internal times out):** create it with `--api-port 127.0.0.1:6550`, as `make cluster` does.
+- **Ingress requests return 404:** Traefik routes by host name; use `http://inferedge.local:8088` or send `Host: inferedge.local`.

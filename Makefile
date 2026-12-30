@@ -10,10 +10,11 @@ EXE :=
 endif
 GOBIN := $(shell go env GOPATH)/bin
 
+CLUSTER := inferedge
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev model parity proto up down images deploy lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev model parity proto up down images cluster deploy lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -47,12 +48,15 @@ images: ## Build the images the Kubernetes manifests expect (needs `make model` 
 	docker build -t inferedge-gateway:local gateway
 	docker build -t inferedge-worker:local -f worker/Dockerfile .
 
-deploy: images ## Deploy to the local Docker Desktop cluster only
-	@test "$$(kubectl config current-context)" = "docker-desktop" || { echo "Refusing: kubectl context is not docker-desktop"; exit 2; }
-	kubectl apply -f deploy/k8s/namespace.yaml
-	kubectl apply -f deploy/k8s/
+cluster: ## Create the local k3d cluster (k3s; Traefik ingress on localhost:8088; stop the compose stack first)
+	k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create $(CLUSTER) --servers 1 --agents 0 --api-port 127.0.0.1:6550 -p "8088:80@loadbalancer" --k3s-arg "--disable=metrics-server@server:0" --wait
+
+deploy: images ## Deploy with Helm to the local k3d cluster only
+	@test "$$(kubectl config current-context)" = "k3d-$(CLUSTER)" || { echo "Refusing: kubectl context is not k3d-$(CLUSTER) (run make cluster)"; exit 2; }
+	k3d image import inferedge-gateway:local inferedge-worker:local -c $(CLUSTER)
+	helm upgrade --install inferedge charts/inferedge -n inferedge --create-namespace --wait --timeout 10m
 	kubectl rollout restart -n inferedge deploy/worker deploy/gateway
-	kubectl rollout status -n inferedge deploy/worker --timeout=240s
+	kubectl rollout status -n inferedge deploy/worker --timeout=300s
 
 lint: ## Lint and format-check Go and Python
 	cd gateway && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }

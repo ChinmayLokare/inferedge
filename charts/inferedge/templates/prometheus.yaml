@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+    rule_files:
+      - /etc/prometheus/rules/slo.yml
+    scrape_configs:
+      - job_name: inferedge-gateway
+        static_configs: [{targets: ["gateway:8080"]}]
+      - job_name: inferedge-worker
+        static_configs: [{targets: ["worker:8000"]}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-rules
+data:
+  # Written by prometheus/rules/gen_slo_rules.py, tested by make test-rules.
+  slo.yml: |
+{{ .Files.Get "files/slo.yml" | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: prometheus}
+  template:
+    metadata:
+      labels: {app: prometheus}
+      annotations:
+        checksum/rules: {{ .Files.Get "files/slo.yml" | sha256sum }}
+    spec:
+      containers:
+        - name: prometheus
+          image: {{ .Values.images.prometheus }}
+          args: ["--config.file=/etc/prometheus/prometheus.yml"]
+          ports: [{containerPort: 9090}]
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus}
+            - {name: rules, mountPath: /etc/prometheus/rules}
+          resources: {{- toYaml .Values.resources.prometheus | nindent 12 }}
+      volumes:
+        - {name: config, configMap: {name: prometheus-config}}
+        - {name: rules, configMap: {name: prometheus-rules}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  selector: {app: prometheus}
+  ports: [{port: 9090, targetPort: 9090}]

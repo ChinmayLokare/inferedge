@@ -1,0 +1,74 @@
+# InferEdge Helm values (M2 step 8). Replaces deploy/k8s/.
+# Every setting the services read lives under `config` (one ConfigMap,
+# `inferedge-config`, loaded with envFrom by the gateway and the worker).
+
+images:
+  gateway: inferedge-gateway:local      # imported into k3d by `make deploy`
+  worker: inferedge-worker:local
+  redis: redis:7.4.12-alpine
+  prometheus: prom/prometheus:v3.17.0
+  jaeger: jaegertracing/jaeger:2.23.0
+  llm: ghcr.io/ggml-org/llama.cpp@sha256:f4f011fbe563d864a1cac994d9f12962c58ce6b2cc62eaf75da758a85e2fb6b2
+  curl: curlimages/curl:8.24.0
+
+resources:
+  gateway: {requests: {cpu: 100m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+  worker: {requests: {cpu: 250m, memory: 512Mi}, limits: {cpu: 1500m, memory: 2Gi}}
+  redis: {requests: {cpu: 50m, memory: 32Mi}, limits: {cpu: 250m, memory: 128Mi}}
+  prometheus: {requests: {cpu: 100m, memory: 128Mi}, limits: {cpu: 500m, memory: 512Mi}}
+  jaeger: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 250m, memory: 256Mi}}
+  llm: {requests: {cpu: 500m, memory: 512Mi}, limits: {cpu: "2", memory: 1536Mi}}
+
+# The LLM's GGUF, downloaded by an init container and checked against the
+# registry's sha256 (models/registry.yaml).
+llm:
+  enabled: true
+  file: smollm2-360m-instruct-q8_0.gguf
+  url: https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct-GGUF/resolve/593b5a2e04c8f3e4ee880263f93e0bd2901ad47f/smollm2-360m-instruct-q8_0.gguf
+  sha256: 48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201
+  args: ["-t", "2", "-np", "4", "-c", "4096"]
+
+ingress:
+  enabled: true
+  className: traefik    # built into k3s; no body-size limit of its own, so the
+                        # gateway's MAX_BODY_BYTES answers with JSON (M1 Problem 1)
+  host: inferedge.local
+
+config:
+  WORKER_URL: "http://worker:8000"
+  REDIS_URL: "redis://redis:6379"
+  CACHE_ENABLED: "true"
+  CACHE_TTL_SECONDS: "3600"
+  BATCHING_ENABLED: "true"
+  MAX_BATCH_SIZE: "16"
+  MAX_WAIT_MS: "0"
+  INTERACTIVE_CAPACITY_RPS: "99.9"
+  ADMISSION_LATENCY_TARGET_MS: "100"
+  WORKER_ENCODE_CONCURRENCY: "2"
+  WORKER_TRANSPORT: "grpc"
+  WORKER_GRPC_ADDR: "worker:50051"
+  GRPC_PORT: "50051"
+  BULK_EVERY_N: "4"
+  ORT_INTRA_OP_THREADS: "1"
+  BULK_DEFAULT_DEADLINE_MS: "30000"
+  BULK_ADMISSION_LIMIT: "64"
+  JOB_CLAIM_IDLE_MS: "30000"
+  JOB_MAX_ATTEMPTS: "3"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://jaeger:4318"
+  TRACE_SAMPLE_RATIO: "0.1"
+  MAX_BODY_BYTES: "1048576"
+  MAX_TEXTS: "64"
+  MAX_TEXT_BYTES: "8192"
+  DEFAULT_MODEL: "minilm-l6-v2"
+  DEFAULT_RERANK_MODEL: "ms-marco-minilm-l6"
+  RERANK_ENABLED: "true"
+  RERANK_MODEL: "ms-marco-minilm-l6"
+  LLM_URL: "http://llm:8080"
+  GENERATE_MODEL: "smollm2-360m-instruct-q8"
+  GENERATE_ADMISSION_LIMIT: "4"
+  GENERATE_MAX_TOKENS: "256"
+  GENERATE_DEFAULT_DEADLINE_MS: "30000"
+  DEFAULT_DEADLINE_MS: "500"
+  MAX_DEADLINE_MS: "30000"
+  MIN_FORWARD_MS: "10"
+  WORKER_MAX_IDLE_CONNS: "256"

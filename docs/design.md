@@ -798,7 +798,7 @@ Networking and admission suit Go; model execution suits Python's ML ecosystem. g
 4. **Nightly CI feasibility:** whether the agent-system suite fits in a standard GitHub Actions runner's time and memory.
 5. ~~**Metric names**~~ **Decided 2026-12-27:** keep v1 metric names; only new metrics (7.10) get the `inferedge_` prefix, so baseline queries keep working.
 6. **Single-worker capacity:** the M0 runs don't pin it down. M1 needs a rate sweep (for example 20 to 50 RPS in steps) to set the admission limit.
-7. **Ingress replacement** for the Helm chart in M2.
+7. ~~**Ingress replacement**~~ **Decided 2026-12-30 (ADR-0012):** Traefik, which ships with k3s.
 
 ## 19. Data model index
 

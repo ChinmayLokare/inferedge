@@ -46,3 +46,8 @@
 ### Result: generation streams, with its own limit 💬
 - **What:** `POST /v1/generate` proxies llama.cpp's streaming endpoint as server-sent events, with a separate admission gate of 4 streams and the request deadline bounding the stream.
 - **Result:** through the gateway, one request streams at 30 to 36 tokens/s; four at once get about 20 tokens/s each; a fifth is rejected immediately.
+
+### Result: Kubernetes again, in less memory ☸️
+- **What:** a Helm chart (`charts/inferedge`) on a one-node k3d cluster with Traefik as the ingress (ADR-0012).
+- **Result:** the whole M2 stack (gateway, worker with two models, Redis, Prometheus, Jaeger, llama.cpp) ran in a 1.51 GiB k3d node, against about 3.8 GB for Docker Desktop's Kubernetes with only the v1 stack. Through Traefik both a 1.1 MB and a 3 MB body got the gateway's JSON 400, which closes the gap left in M1 Problem 1.
+- **Two snags:** kubectl couldn't reach the new cluster at `host.docker.internal` (fixed with `--api-port 127.0.0.1:6550`), and free host memory still fell to about 100 MB with everything deployed, so the LLM and Jaeger can be switched off in the chart.

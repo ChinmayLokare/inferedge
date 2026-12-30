@@ -1,0 +1,46 @@
+{{- if .Values.llm.enabled }}
+# Small LLM on llama.cpp (M2 step 7). The init container downloads the GGUF
+# at the pinned revision and checks its sha256, so the pod only starts with
+# the exact file that was benchmarked.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: llm}
+  template:
+    metadata:
+      labels: {app: llm}
+    spec:
+      initContainers:
+        - name: fetch-model
+          image: {{ .Values.images.curl }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -e
+              f=/models/{{ .Values.llm.file }}
+              curl -fsSL -o "$f" {{ .Values.llm.url }}
+              echo "{{ .Values.llm.sha256 }}  $f" | sha256sum -c -
+          volumeMounts: [{name: models, mountPath: /models}]
+      containers:
+        - name: llm
+          image: {{ .Values.images.llm }}
+          args: {{- concat (list "-m" (printf "/models/%s" .Values.llm.file) "--host" "0.0.0.0" "--port" "8080") .Values.llm.args | toYaml | nindent 12 }}
+          ports: [{containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /health, port: 8080}, periodSeconds: 5}
+          volumeMounts: [{name: models, mountPath: /models}]
+          resources: {{- toYaml .Values.resources.llm | nindent 12 }}
+      volumes:
+        - {name: models, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: llm
+spec:
+  selector: {app: llm}
+  ports: [{port: 8080, targetPort: 8080}]
+{{- end }}

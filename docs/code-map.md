@@ -2,13 +2,13 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-30 (M2 step 7, branch `m2-small-llm`).
+Last checked against the code: 2026-12-30 (M2 step 8, branch `m2-k3d-helm`).
 
 ## 1. Services and their dependencies
 
 ```mermaid
 flowchart LR
-    client["Client / bench/benchmark.py"] -->|HTTP| ingress["NGINX Ingress<br/>inferedge.local"]
+    client["Client / bench/benchmark.py"] -->|HTTP| ingress["Traefik ingress (k3s)<br/>inferedge.local:8088"]
     ingress --> gw["gateway (Go)<br/>:8080"]
     gw -->|"POST /infer (JSON) or gRPC Worker.Infer :50051<br/>(WORKER_TRANSPORT)"| wk["worker (Python, FastAPI + grpc.aio)<br/>:8000, :50051"]
     gw -->|"cache:*, job:*, XADD jobs:stream"| redis[("Redis 7.4")]
@@ -258,30 +258,30 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | worker | `inferedge_batch_size` | histogram (1 to 64) | `model`, `lane` |
 | worker | `inferedge_batch_wait_chosen_seconds` | histogram | `model` (adaptive policy only) |
 
-### Kubernetes (Docker Desktop, [deploy/k8s/](../deploy/k8s/))
+### Kubernetes (k3d, Helm chart [charts/inferedge](../charts/inferedge/))
 
 ```mermaid
 flowchart TB
-    subgraph ns_ing["namespace ingress-nginx (controller-v1.15.1, applied from upstream URL)"]
-        ctrl["ingress-nginx-controller<br/>LoadBalancer localhost:80"]
+    subgraph k3d["k3d cluster inferedge (k3s v1.35.5, one node)"]
+        traefik["Traefik (kube-system)<br/>localhost:8088"] --> ing["Ingress inferedge<br/>host inferedge.local"]
+        ing --> gw["Deployment gateway"]
+        gw --> wk["Deployment worker<br/>HTTP :8000, gRPC :50051"]
+        gw --> llm["Deployment llm (llama.cpp)<br/>init container fetches + sha256-checks the GGUF"]
+        gw --> rd["Deployment redis"]
+        wk --> rd
+        pr["Deployment prometheus<br/>prometheus-config, prometheus-rules"] -.scrapes.-> gw
+        pr -.scrapes.-> wk
+        gw -.traces.-> jg["Deployment jaeger"]
+        cm["ConfigMap inferedge-config<br/>(values.yaml config)"] -.envFrom.-> gw
+        cm -.envFrom.-> wk
     end
-    subgraph ns["namespace inferedge"]
-        ing["Ingress inferedge-ingress<br/>host inferedge.local, proxy-body-size 2m"] --> sgw["Service gateway :8080"]
-        sgw --> dgw["Deployment gateway<br/>image inferedge-gateway:local<br/>cpu 100m to 500m"]
-        dgw --> swk["Service worker :8000"]
-        swk --> dwk["Deployment worker<br/>image inferedge-worker:local<br/>cpu 250m to 1500m, mem 512Mi to 2Gi"]
-        dgw --> sr["Service redis :6379"] --> dr["Deployment redis"]
-        dwk --> sr
-        dp["Deployment prometheus"] --> cmp["ConfigMap prometheus-config"]
-        cm["ConfigMap inferedge-config<br/>MAX_BATCH_SIZE, MAX_WAIT_MS,<br/>BATCHING_ENABLED, CACHE_ENABLED,<br/>INTERACTIVE_CAPACITY_RPS, ADMISSION_LATENCY_TARGET_MS, MAX_BODY_BYTES,<br/>MAX_TEXTS, MAX_TEXT_BYTES, DEFAULT_MODEL,<br/>DEFAULT_DEADLINE_MS, MAX_DEADLINE_MS, MIN_FORWARD_MS,<br/>CACHE_TTL_SECONDS, WORKER_MAX_IDLE_CONNS, URLs"]
-        cm -.envFrom.-> dgw
-        cm -.envFrom.-> dwk
-    end
-    ctrl --> ing
 ```
 
-- **RBAC:** none defined. All pods use the namespace's `default` ServiceAccount. Per-role ServiceAccounts arrive with the MCP servers in M3.
-- **Changed at runtime by:** `bench/benchmark.py`, which patches `BATCHING_ENABLED` in `inferedge-config`, restarts the worker, and restores `true` at the end.
+- **Templates:** `configmap`, `gateway`, `worker`, `redis`, `prometheus` (config, rules from `files/slo.yml`), `jaeger`, `llm` (`llm.enabled`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
+- **`make cluster` / `make deploy`:** create the cluster (API on 127.0.0.1:6550), import the `:local` images, `helm upgrade --install`.
+- **RBAC:** none yet; per-role ServiceAccounts arrive with the MCP servers in M3.
+- **Changed at runtime by:** `bench/benchmark.py` in k8s mode patches `BATCHING_ENABLED` in `inferedge-config` and restores it.
+- [deploy/k8s/](../deploy/k8s/) is superseded (see its README) and waits for removal.
 
 ### Docker Compose ([docker-compose.yml](../docker-compose.yml))
 

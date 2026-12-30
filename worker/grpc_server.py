@@ -15,6 +15,7 @@ from fastapi import HTTPException
 import worker_pb2
 import worker_pb2_grpc
 from deadline import DeadlineExceeded
+from tracing import span
 
 LANES = ("interactive", "bulk")
 
@@ -45,7 +46,14 @@ class WorkerService(worker_pb2_grpc.WorkerServicer):
         deadline = None if remaining is None else time.monotonic() + remaining
 
         try:
-            results = await self._infer(texts, deadline, lane)
+            with span(
+                "embed", **{"inferedge.lane": lane, "inferedge.texts": len(texts)}
+            ) as current:
+                results = await self._infer(texts, deadline, lane)
+                if results:
+                    current.set_attribute("inferedge.batch_size", results[0]["batch_size"])
+                    current.set_attribute("inferedge.queue_wait_ms", results[0]["queue_wait_ms"])
+                    current.set_attribute("inferedge.inference_ms", results[0]["inference_ms"])
         except DeadlineExceeded:
             await context.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "deadline_exceeded")
         except HTTPException as exc:  # e.g. "Batcher is not ready" from the shared path

@@ -1,0 +1,182 @@
+[
+  {
+    "name": "qwen2.5-0.5b-instruct-q4km",
+    "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+    "levels": {
+      "1": [
+        {
+          "ttft_ms": 289.9416000000201,
+          "per_stream_tps": 22.14988643568642,
+          "aggregate_tps": 18.199330570351105
+        },
+        {
+          "ttft_ms": 297.69069999747444,
+          "per_stream_tps": 23.77989330754536,
+          "aggregate_tps": 19.127742793955054
+        },
+        {
+          "ttft_ms": 298.09340000065276,
+          "per_stream_tps": 29.516628315547514,
+          "aggregate_tps": 22.497876200537046
+        }
+      ],
+      "4": [
+        {
+          "ttft_ms": 1154.9899499987077,
+          "per_stream_tps": 16.089147842620015,
+          "aggregate_tps": 38.15346668761471
+        },
+        {
+          "ttft_ms": 1089.4107499989332,
+          "per_stream_tps": 15.682806496160076,
+          "aggregate_tps": 36.02557934986986
+        },
+        {
+          "ttft_ms": 1029.6412000025157,
+          "per_stream_tps": 15.729608881173082,
+          "aggregate_tps": 32.91025197702761
+        }
+      ],
+      "8": [
+        {
+          "ttft_ms": 1921.423550000327,
+          "per_stream_tps": 7.742737556513987,
+          "aggregate_tps": 36.03910915532108
+        },
+        {
+          "ttft_ms": 2170.9725000000617,
+          "per_stream_tps": 8.089246922710252,
+          "aggregate_tps": 36.263164047918856
+        },
+        {
+          "ttft_ms": 2132.368349997705,
+          "per_stream_tps": 7.902450804292819,
+          "aggregate_tps": 35.675006905285905
+        }
+      ]
+    },
+    "memory_loaded_mb": 161.7,
+    "sample": "An operator should check if the pump's pressure is within the safe range before checking if the pressure has dropped below the threshold.",
+    "memory_end_mb": 201.2
+  },
+  {
+    "name": "smollm2-360m-instruct-q8",
+    "file": "smollm2-360m-instruct-q8_0.gguf",
+    "levels": {
+      "1": [
+        {
+          "ttft_ms": 251.28850000328384,
+          "per_stream_tps": 31.752079761224362,
+          "aggregate_tps": 23.534085357156794
+        },
+        {
+          "ttft_ms": 267.126399994595,
+          "per_stream_tps": 36.07907774281694,
+          "aggregate_tps": 25.18584953205853
+        },
+        {
+          "ttft_ms": 232.20829999627313,
+          "per_stream_tps": 35.18910232599966,
+          "aggregate_tps": 25.5578058380784
+        }
+      ],
+      "4": [
+        {
+          "ttft_ms": 799.2412999992666,
+          "per_stream_tps": 19.979032575856955,
+          "aggregate_tps": 44.55167054214183
+        },
+        {
+          "ttft_ms": 922.1692500032077,
+          "per_stream_tps": 20.073916851960007,
+          "aggregate_tps": 40.17525715862503
+        },
+        {
+          "ttft_ms": 850.3543499973603,
+          "per_stream_tps": 16.487265479023343,
+          "aggregate_tps": 38.17382642730516
+        }
+      ],
+      "8": [
+        {
+          "ttft_ms": 1801.2746999993396,
+          "per_stream_tps": 13.258069158876392,
+          "aggregate_tps": 46.70238999795753
+        },
+        {
+          "ttft_ms": 1736.710649998713,
+          "per_stream_tps": 14.039532863423695,
+          "aggregate_tps": 48.69577272329423
+        },
+        {
+          "ttft_ms": 1741.0980000022391,
+          "per_stream_tps": 13.086133710242112,
+          "aggregate_tps": 46.89676901356005
+        }
+      ]
+    },
+    "memory_loaded_mb": 209.9,
+    "sample": "An operator should check the pump's pressure drop threshold and the pump's pressure drop reading.",
+    "memory_end_mb": 311.8
+  },
+  {
+    "name": "qwen3-0.6b-q8",
+    "file": "Qwen3-0.6B-Q8_0.gguf",
+    "levels": {
+      "1": [
+        {
+          "ttft_ms": 347.0323000001372,
+          "per_stream_tps": 22.616819197156133,
+          "aggregate_tps": 16.3820766247983
+        },
+        {
+          "ttft_ms": 337.384700003895,
+          "per_stream_tps": 21.56936135658595,
+          "aggregate_tps": 15.992381940033432
+        },
+        {
+          "ttft_ms": 402.8531999938423,
+          "per_stream_tps": 22.34575187540009,
+          "aggregate_tps": 15.467755229957467
+        }
+      ],
+      "4": [
+        {
+          "ttft_ms": 1429.5050999971863,
+          "per_stream_tps": 11.894251036739881,
+          "aggregate_tps": 25.17362370642542
+        },
+        {
+          "ttft_ms": 1667.9585999991104,
+          "per_stream_tps": 10.182805351479793,
+          "aggregate_tps": 18.874804589586674
+        },
+        {
+          "ttft_ms": 1351.1878999997862,
+          "per_stream_tps": 12.071724571410822,
+          "aggregate_tps": 26.0844964512473
+        }
+      ],
+      "8": [
+        {
+          "ttft_ms": 2995.4756499973882,
+          "per_stream_tps": 8.026965268381616,
+          "aggregate_tps": 27.29600540328978
+        },
+        {
+          "ttft_ms": 3095.243299998401,
+          "per_stream_tps": 8.154714875207652,
+          "aggregate_tps": 28.094606797096734
+        },
+        {
+          "ttft_ms": 2909.79415000038,
+          "per_stream_tps": 7.822094306053891,
+          "aggregate_tps": 28.783234801945078
+        }
+      ]
+    },
+    "memory_loaded_mb": 678.1,
+    "sample": "Check the pressure gauge on the pump.  \nCheck the pressure indicator on the control panel.",
+    "memory_end_mb": 1168.384
+  }
+]

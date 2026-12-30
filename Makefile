@@ -27,7 +27,7 @@ model: ## Export MiniLM and the reranker to ONNX (parity gates), fetch the LLM G
 	$(PY) model/verify_parity.py
 	$(PY) model/export_reranker.py
 	$(PY) model/verify_reranker_parity.py
-	$(PY) model/fetch_llm.py qwen2.5-0.5b-instruct-q4km
+	$(PY) model/fetch_llm.py smollm2-360m-instruct-q8
 	$(PY) model/registry_tool.py check
 
 parity: ## Run only the parity gate against the existing ONNX file

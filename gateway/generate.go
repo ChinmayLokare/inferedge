@@ -33,7 +33,7 @@ const (
 	defaultGenerateMaxTokens  = 256 // largest max_tokens a client may ask for
 	requestedTokensIfUnset    = 128
 	defaultGenerateAdmission  = 4 // concurrent streams; llama.cpp runs with 4 slots
-	defaultGenerateModelName  = "qwen2.5-0.5b-instruct-q4km"
+	defaultGenerateModelName  = "smollm2-360m-instruct-q8"
 	llmResponseHeaderTimeout  = 10 * time.Second
 )
 

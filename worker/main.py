@@ -68,7 +68,8 @@ async def startup_event():
 
     max_batch_size = int(os.getenv("MAX_BATCH_SIZE", "16"))
 
-    max_wait_ms = int(os.getenv("MAX_WAIT_MS", "10"))
+    # 0 = work-conserving: run each batch as soon as the worker is free (ADR-0011).
+    max_wait_ms = int(os.getenv("MAX_WAIT_MS", "0"))
 
     # When both lanes have work, every BULK_EVERY_N-th batch comes from bulk.
     bulk_every = int(os.getenv("BULK_EVERY_N", "4"))

@@ -21,7 +21,7 @@ services:
       - "${WORKER_PORT:-8000}:8000"
     environment:
       MAX_BATCH_SIZE: ${MAX_BATCH_SIZE:-16}
-      MAX_WAIT_MS: ${MAX_WAIT_MS:-10}
+      MAX_WAIT_MS: ${MAX_WAIT_MS:-0}   # 0 = no wait (ADR-0011)
       BULK_EVERY_N: ${BULK_EVERY_N:-4}
       # ONNX Runtime threads; keep at or below the CPU limit (M2 Problem 1).
       ORT_INTRA_OP_THREADS: ${ORT_INTRA_OP_THREADS:-1}

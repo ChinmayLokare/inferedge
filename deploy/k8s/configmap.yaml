@@ -12,7 +12,7 @@ data:
   BATCHING_ENABLED: "true"
 
   MAX_BATCH_SIZE: "16"
-  MAX_WAIT_MS: "10"
+  MAX_WAIT_MS: "0"   # no wait: best measured setting (ADR-0011)
   # Admission (M1 step 6): limit = ceil(capacity x target) texts in flight.
   # Capacity is the median of 3 sweeps (bench/reports/m2-step3-adaptive-batcher.md).
   INTERACTIVE_CAPACITY_RPS: "99.9"

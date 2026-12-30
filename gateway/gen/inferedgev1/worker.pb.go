@@ -215,6 +215,134 @@ func (x *InferResponse) GetNormalization() string {
 	return ""
 }
 
+type RerankRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
+	Passages      []string               `protobuf:"bytes,2,rep,name=passages,proto3" json:"passages,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RerankRequest) Reset() {
+	*x = RerankRequest{}
+	mi := &file_inferedge_v1_worker_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RerankRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RerankRequest) ProtoMessage() {}
+
+func (x *RerankRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inferedge_v1_worker_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RerankRequest.ProtoReflect.Descriptor instead.
+func (*RerankRequest) Descriptor() ([]byte, []int) {
+	return file_inferedge_v1_worker_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RerankRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *RerankRequest) GetPassages() []string {
+	if x != nil {
+		return x.Passages
+	}
+	return nil
+}
+
+type RerankResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Scores        []float32              `protobuf:"fixed32,1,rep,packed,name=scores,proto3" json:"scores,omitempty"` // one per passage, in request order; higher is more relevant
+	InferenceMs   float64                `protobuf:"fixed64,2,opt,name=inference_ms,json=inferenceMs,proto3" json:"inference_ms,omitempty"`
+	QueueWaitMs   float64                `protobuf:"fixed64,3,opt,name=queue_wait_ms,json=queueWaitMs,proto3" json:"queue_wait_ms,omitempty"`
+	Model         string                 `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
+	ModelVersion  string                 `protobuf:"bytes,5,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RerankResponse) Reset() {
+	*x = RerankResponse{}
+	mi := &file_inferedge_v1_worker_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RerankResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RerankResponse) ProtoMessage() {}
+
+func (x *RerankResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inferedge_v1_worker_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RerankResponse.ProtoReflect.Descriptor instead.
+func (*RerankResponse) Descriptor() ([]byte, []int) {
+	return file_inferedge_v1_worker_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *RerankResponse) GetScores() []float32 {
+	if x != nil {
+		return x.Scores
+	}
+	return nil
+}
+
+func (x *RerankResponse) GetInferenceMs() float64 {
+	if x != nil {
+		return x.InferenceMs
+	}
+	return 0
+}
+
+func (x *RerankResponse) GetQueueWaitMs() float64 {
+	if x != nil {
+		return x.QueueWaitMs
+	}
+	return 0
+}
+
+func (x *RerankResponse) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *RerankResponse) GetModelVersion() string {
+	if x != nil {
+		return x.ModelVersion
+	}
+	return ""
+}
+
 var File_inferedge_v1_worker_proto protoreflect.FileDescriptor
 
 const file_inferedge_v1_worker_proto_rawDesc = "" +
@@ -233,9 +361,19 @@ const file_inferedge_v1_worker_proto_rawDesc = "" +
 	"\aresults\x18\x01 \x03(\v2\x14.inferedge.v1.ResultR\aresults\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12#\n" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\x12$\n" +
-	"\rnormalization\x18\x04 \x01(\tR\rnormalization2J\n" +
+	"\rnormalization\x18\x04 \x01(\tR\rnormalization\"A\n" +
+	"\rRerankRequest\x12\x14\n" +
+	"\x05query\x18\x01 \x01(\tR\x05query\x12\x1a\n" +
+	"\bpassages\x18\x02 \x03(\tR\bpassages\"\xaa\x01\n" +
+	"\x0eRerankResponse\x12\x16\n" +
+	"\x06scores\x18\x01 \x03(\x02R\x06scores\x12!\n" +
+	"\finference_ms\x18\x02 \x01(\x01R\vinferenceMs\x12\"\n" +
+	"\rqueue_wait_ms\x18\x03 \x01(\x01R\vqueueWaitMs\x12\x14\n" +
+	"\x05model\x18\x04 \x01(\tR\x05model\x12#\n" +
+	"\rmodel_version\x18\x05 \x01(\tR\fmodelVersion2\x8f\x01\n" +
 	"\x06Worker\x12@\n" +
-	"\x05Infer\x12\x1a.inferedge.v1.InferRequest\x1a\x1b.inferedge.v1.InferResponseB<Z:github.com/ChinmayLokare/inferedge/gateway/gen/inferedgev1b\x06proto3"
+	"\x05Infer\x12\x1a.inferedge.v1.InferRequest\x1a\x1b.inferedge.v1.InferResponse\x12C\n" +
+	"\x06Rerank\x12\x1b.inferedge.v1.RerankRequest\x1a\x1c.inferedge.v1.RerankResponseB<Z:github.com/ChinmayLokare/inferedge/gateway/gen/inferedgev1b\x06proto3"
 
 var (
 	file_inferedge_v1_worker_proto_rawDescOnce sync.Once
@@ -249,18 +387,22 @@ func file_inferedge_v1_worker_proto_rawDescGZIP() []byte {
 	return file_inferedge_v1_worker_proto_rawDescData
 }
 
-var file_inferedge_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_inferedge_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_inferedge_v1_worker_proto_goTypes = []any{
-	(*InferRequest)(nil),  // 0: inferedge.v1.InferRequest
-	(*Result)(nil),        // 1: inferedge.v1.Result
-	(*InferResponse)(nil), // 2: inferedge.v1.InferResponse
+	(*InferRequest)(nil),   // 0: inferedge.v1.InferRequest
+	(*Result)(nil),         // 1: inferedge.v1.Result
+	(*InferResponse)(nil),  // 2: inferedge.v1.InferResponse
+	(*RerankRequest)(nil),  // 3: inferedge.v1.RerankRequest
+	(*RerankResponse)(nil), // 4: inferedge.v1.RerankResponse
 }
 var file_inferedge_v1_worker_proto_depIdxs = []int32{
 	1, // 0: inferedge.v1.InferResponse.results:type_name -> inferedge.v1.Result
 	0, // 1: inferedge.v1.Worker.Infer:input_type -> inferedge.v1.InferRequest
-	2, // 2: inferedge.v1.Worker.Infer:output_type -> inferedge.v1.InferResponse
-	2, // [2:3] is the sub-list for method output_type
-	1, // [1:2] is the sub-list for method input_type
+	3, // 2: inferedge.v1.Worker.Rerank:input_type -> inferedge.v1.RerankRequest
+	2, // 3: inferedge.v1.Worker.Infer:output_type -> inferedge.v1.InferResponse
+	4, // 4: inferedge.v1.Worker.Rerank:output_type -> inferedge.v1.RerankResponse
+	3, // [3:5] is the sub-list for method output_type
+	1, // [1:3] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
 	1, // [1:1] is the sub-list for extension extendee
 	0, // [0:1] is the sub-list for field type_name
@@ -277,7 +419,7 @@ func file_inferedge_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_inferedge_v1_worker_proto_rawDesc), len(file_inferedge_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

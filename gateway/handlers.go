@@ -233,14 +233,29 @@ func callWorker(ctx context.Context, lane string, texts []string) (*WorkerRespon
 	if workerTransportMode == "grpc" {
 		return callWorkerGRPC(ctx, lane, texts)
 	}
-	payload, err := json.Marshal(WorkerRequest{Texts: texts, Lane: lane})
+	var worker WorkerResponse
+	if apiErr := postToWorker(ctx, lane, "/infer", WorkerRequest{Texts: texts, Lane: lane}, &worker); apiErr != nil {
+		return nil, apiErr
+	}
+	if len(worker.Results) != len(texts) {
+		return nil, &apiError{http.StatusBadGateway, "worker_error",
+			fmt.Sprintf("worker returned %d embeddings for %d texts", len(worker.Results), len(texts))}
+	}
+	return &worker, nil
+}
+
+// postToWorker POSTs body as JSON to the worker's HTTP path with the
+// request's deadline header and decodes the reply into out, mapping
+// failures to API errors (deadline drops are counted under lane).
+func postToWorker(ctx context.Context, lane, path string, body, out any) *apiError {
+	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, &apiError{http.StatusInternalServerError, "internal", "failed to encode worker request"}
+		return &apiError{http.StatusInternalServerError, "internal", "failed to encode worker request"}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, workerURL()+"/infer", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, workerURL()+path, bytes.NewReader(payload))
 	if err != nil {
-		return nil, &apiError{http.StatusInternalServerError, "internal", "failed to create worker request"}
+		return &apiError{http.StatusInternalServerError, "internal", "failed to create worker request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if deadline, ok := ctx.Deadline(); ok {
@@ -250,9 +265,9 @@ func callWorker(ctx context.Context, lane string, texts []string) (*WorkerRespon
 	resp, err := workerClient.Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, deadlineError(lane, "waiting_for_worker")
+			return deadlineError(lane, "waiting_for_worker")
 		}
-		return nil, &apiError{http.StatusBadGateway, "worker_unavailable", fmt.Sprintf("worker unavailable: %v", err)}
+		return &apiError{http.StatusBadGateway, "worker_unavailable", fmt.Sprintf("worker unavailable: %v", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -262,25 +277,19 @@ func callWorker(ctx context.Context, lane string, texts []string) (*WorkerRespon
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&detail)
 		if resp.StatusCode == http.StatusServiceUnavailable && detail.Detail == "deadline_exceeded" {
-			return nil, deadlineError(lane, "worker")
+			return deadlineError(lane, "worker")
 		}
-		return nil, &apiError{http.StatusBadGateway, "worker_error",
+		return &apiError{http.StatusBadGateway, "worker_error",
 			fmt.Sprintf("worker returned status %d", resp.StatusCode)}
 	}
 
-	var worker WorkerResponse
-	if err := json.NewDecoder(resp.Body).Decode(&worker); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, deadlineError(lane, "waiting_for_worker")
+			return deadlineError(lane, "waiting_for_worker")
 		}
-		return nil, &apiError{http.StatusBadGateway, "worker_error", "invalid response from worker"}
+		return &apiError{http.StatusBadGateway, "worker_error", "invalid response from worker"}
 	}
-	if len(worker.Results) != len(texts) {
-		return nil, &apiError{http.StatusBadGateway, "worker_error",
-			fmt.Sprintf("worker returned %d embeddings for %d texts", len(worker.Results), len(texts))}
-	}
-
-	return &worker, nil
+	return nil
 }
 
 func embedHandler(w http.ResponseWriter, r *http.Request) {

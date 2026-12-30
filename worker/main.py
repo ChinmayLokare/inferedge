@@ -21,7 +21,7 @@ from batcher import INTERACTIVE, DynamicBatcher
 from deadline import DeadlineExceeded, expired, parse_deadline
 from jobs import JobProcessor
 from metrics import DEADLINE_DROPPED_TOTAL
-from model import EmbeddingModel
+from model import EmbeddingModel, RerankModel
 from tracing import init_tracing, span
 
 BATCH_TABLE_PATH = Path(__file__).resolve().parent.parent / "models" / "batch_table.yaml"
@@ -48,6 +48,7 @@ class InferenceResponse(BaseModel):
 
 
 model: EmbeddingModel | None = None
+reranker: RerankModel | None = None
 batcher: DynamicBatcher | None = None
 job_processor: JobProcessor | None = None
 grpc_server: "grpc.aio.Server | None" = None
@@ -63,11 +64,17 @@ encode_slots = asyncio.Semaphore(int(os.getenv("WORKER_ENCODE_CONCURRENCY", "2")
 async def startup_event():
     global grpc_server
     global model
+    global reranker
     global batcher
     global job_processor
     global batching_enabled
 
     model = EmbeddingModel()
+
+    # The reranker (M2 step 6) is optional so a worker can serve embeddings only.
+    if os.getenv("RERANK_ENABLED", "true").lower() == "true":
+        reranker = RerankModel()
+        await asyncio.to_thread(reranker.score, "warm up", ["warm up"])
 
     # The first inference after a start is slow (graph setup, allocations).
     # Pay for it here, not in the first request or the batch-time estimate.
@@ -131,7 +138,11 @@ async def startup_event():
     # gRPC for the gateway (M2 step 5), sharing the inference path with /infer.
     grpc_port = int(os.getenv("GRPC_PORT", "50051"))
     grpc_server = await grpc_server_module.start(
-        grpc_port, _infer_texts, lambda: model.entry if model is not None else None
+        grpc_port,
+        _infer_texts,
+        lambda: model.entry if model is not None else None,
+        _rerank,
+        lambda: reranker.entry if reranker is not None else None,
     )
     print(f"gRPC server listening on :{grpc_port}", flush=True)
 
@@ -288,6 +299,63 @@ async def _infer_texts(
         ]
 
         return results
+
+
+class RerankRequest(BaseModel):
+    query: str
+    passages: list[str] = Field(min_length=1)
+
+
+class RerankResponse(BaseModel):
+    scores: list[float]
+    inference_ms: float
+    queue_wait_ms: float
+    model: str
+    model_version: str
+
+
+async def _rerank(query: str, passages: list[str], deadline: float | None) -> dict:
+    """Score passages; shares the encode slots with unbatched embedding, since
+    both are CPU-bound inference on the same 1.5 CPUs (M2 Problem 3)."""
+    assert reranker is not None
+    if expired(deadline):
+        DEADLINE_DROPPED_TOTAL.labels(lane=INTERACTIVE, stage="arrival").inc()
+        raise DeadlineExceeded()
+    waited_from = time.perf_counter()
+    async with encode_slots:
+        if expired(deadline):
+            DEADLINE_DROPPED_TOTAL.labels(lane=INTERACTIVE, stage="queue").inc()
+            raise DeadlineExceeded()
+        start = time.perf_counter()
+        scores = await asyncio.to_thread(reranker.score, query, passages)
+        inference_ms = (time.perf_counter() - start) * 1000
+    return {
+        "scores": scores.tolist(),
+        "inference_ms": round(inference_ms, 3),
+        "queue_wait_ms": round((start - waited_from) * 1000, 3),
+    }
+
+
+@app.post("/rerank", response_model=RerankResponse)
+async def rerank(
+    request: RerankRequest,
+    x_deadline_unix_ms: str | None = Header(default=None),
+):
+    if reranker is None:
+        raise HTTPException(status_code=503, detail="Reranker is not ready")
+    query = request.query.strip()
+    passages = [p.strip() for p in request.passages]
+    if not query or any(not p for p in passages):
+        raise HTTPException(status_code=400, detail="query and passages must be non-blank")
+    try:
+        deadline = parse_deadline(x_deadline_unix_ms)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"bad X-Deadline-Unix-Ms: {exc}") from exc
+    try:
+        result = await _rerank(query, passages, deadline)
+    except DeadlineExceeded as exc:
+        raise HTTPException(status_code=503, detail="deadline_exceeded") from exc
+    return RerankResponse(**result, model=reranker.entry.name, model_version=reranker.entry.version)
 
 
 @app.get("/metrics")

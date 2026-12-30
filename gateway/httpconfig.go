@@ -54,6 +54,7 @@ func initHTTP() {
 	transport.MaxIdleConnsPerHost = idle
 
 	initDeadlines()
+	initRerank()
 	if err := initGRPC(); err != nil {
 		panic(err)
 	}

@@ -45,3 +45,33 @@ class FakeModel:
 @pytest.fixture
 def fake_model() -> FakeModel:
     return FakeModel()
+
+
+FAKE_RERANK_ENTRY = ModelEntry(
+    name="fake-reranker",
+    version="2000-01-02",
+    task="rerank",
+    dim=1,
+    normalization="collapse_whitespace",
+    onnx_path=Path("fake-rerank.onnx"),
+    onnx_sha256="0" * 64,
+    onnx_data_path=Path("fake-rerank.onnx.data"),
+    onnx_data_sha256="0" * 64,
+    tokenizer_dir=Path("fake-rerank-tokenizer"),
+)
+
+
+class FakeReranker:
+    """Stands in for RerankModel: score = number of words the passage shares
+    with the query, so tests can predict the order."""
+
+    def __init__(self, verify: bool = True):
+        self.entry = FAKE_RERANK_ENTRY
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def score(self, query: str, passages: list[str]) -> np.ndarray:
+        self.calls.append((query, list(passages)))
+        words = set(query.lower().split())
+        return np.array(
+            [float(len(words & set(p.lower().split()))) for p in passages], dtype=np.float32
+        )

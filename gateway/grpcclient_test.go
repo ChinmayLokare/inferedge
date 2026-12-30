@@ -45,6 +45,12 @@ func (f *fakeGRPCWorker) Infer(ctx context.Context, req *inferedgev1.InferReques
 
 func startGRPCWorker(t *testing.T, f *fakeGRPCWorker) string {
 	t.Helper()
+	return startGRPCServer(t, f)
+}
+
+// startGRPCServer serves any fake worker on a free local port.
+func startGRPCServer(t *testing.T, f inferedgev1.WorkerServer) string {
+	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

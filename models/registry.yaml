@@ -21,3 +21,20 @@ models:
         path: model/minilm.onnx.data
         sha256: "7719b7fdd97aef296aadece77cc833ba52b22aca18ff1a71c6ced20215235d7e"
       tokenizer_dir: model/tokenizer
+  - name: ms-marco-minilm-l6
+    version: "2026-12-29"
+    task: rerank
+    runtime: onnxruntime
+    dim: 1            # one relevance score per (query, passage) pair
+    normalization: collapse_whitespace   # not cached; kept for the registry schema
+    source:
+      repo: cross-encoder/ms-marco-MiniLM-L6-v2
+      revision: 233902d25c440f23af6f7d6e94d2946bac0bee0a
+    artifacts:
+      onnx:
+        path: model/reranker.onnx
+        sha256: "b3eb91d5ec2da68bf522b1b1de8c0eca19c73dae56c863425d2470868d7e9bfa"
+      onnx_data:
+        path: model/reranker.onnx.data
+        sha256: "54c9883225e946d267644389b6d3f92221a6d7b8e96dae78b5021bab420c8eac"
+      tokenizer_dir: model/reranker_tokenizer

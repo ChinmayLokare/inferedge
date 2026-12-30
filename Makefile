@@ -22,9 +22,11 @@ dev: ## Create .venv (Python 3.12) with worker, test, bench and model-tool depen
 	uv venv -p 3.12 --allow-existing .venv
 	uv pip install -p .venv -r worker/requirements-dev.txt -r bench/requirements.txt -r model/requirements.txt $(TORCH_INDEX)
 
-model: ## Export MiniLM (pinned revision) to ONNX + tokenizer, run the parity gate, check registry checksums
+model: ## Export MiniLM and the reranker (pinned revisions) to ONNX + tokenizers, run both parity gates, check registry checksums
 	$(PY) model/export_onnx.py
 	$(PY) model/verify_parity.py
+	$(PY) model/export_reranker.py
+	$(PY) model/verify_reranker_parity.py
 	$(PY) model/registry_tool.py check
 
 parity: ## Run only the parity gate against the existing ONNX file

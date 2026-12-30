@@ -25,7 +25,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Worker_Infer_FullMethodName = "/inferedge.v1.Worker/Infer"
+	Worker_Infer_FullMethodName  = "/inferedge.v1.Worker/Infer"
+	Worker_Rerank_FullMethodName = "/inferedge.v1.Worker/Rerank"
 )
 
 // WorkerClient is the client API for Worker service.
@@ -37,6 +38,9 @@ type WorkerClient interface {
 	//   INVALID_ARGUMENT   a blank text or an unknown lane
 	//   UNAVAILABLE        the model or batcher isn't ready
 	Infer(ctx context.Context, in *InferRequest, opts ...grpc.CallOption) (*InferResponse, error)
+	// Score passages against a query with the reranker (M2 step 6); same
+	// error codes as Infer.
+	Rerank(ctx context.Context, in *RerankRequest, opts ...grpc.CallOption) (*RerankResponse, error)
 }
 
 type workerClient struct {
@@ -57,6 +61,16 @@ func (c *workerClient) Infer(ctx context.Context, in *InferRequest, opts ...grpc
 	return out, nil
 }
 
+func (c *workerClient) Rerank(ctx context.Context, in *RerankRequest, opts ...grpc.CallOption) (*RerankResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RerankResponse)
+	err := c.cc.Invoke(ctx, Worker_Rerank_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkerServer is the server API for Worker service.
 // All implementations must embed UnimplementedWorkerServer
 // for forward compatibility.
@@ -66,6 +80,9 @@ type WorkerServer interface {
 	//   INVALID_ARGUMENT   a blank text or an unknown lane
 	//   UNAVAILABLE        the model or batcher isn't ready
 	Infer(context.Context, *InferRequest) (*InferResponse, error)
+	// Score passages against a query with the reranker (M2 step 6); same
+	// error codes as Infer.
+	Rerank(context.Context, *RerankRequest) (*RerankResponse, error)
 	mustEmbedUnimplementedWorkerServer()
 }
 
@@ -78,6 +95,9 @@ type UnimplementedWorkerServer struct{}
 
 func (UnimplementedWorkerServer) Infer(context.Context, *InferRequest) (*InferResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Infer not implemented")
+}
+func (UnimplementedWorkerServer) Rerank(context.Context, *RerankRequest) (*RerankResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Rerank not implemented")
 }
 func (UnimplementedWorkerServer) mustEmbedUnimplementedWorkerServer() {}
 func (UnimplementedWorkerServer) testEmbeddedByValue()                {}
@@ -118,6 +138,24 @@ func _Worker_Infer_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Worker_Rerank_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RerankRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkerServer).Rerank(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Worker_Rerank_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkerServer).Rerank(ctx, req.(*RerankRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Worker_ServiceDesc is the grpc.ServiceDesc for Worker service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -128,6 +166,10 @@ var Worker_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Infer",
 			Handler:    _Worker_Infer_Handler,
+		},
+		{
+			MethodName: "Rerank",
+			Handler:    _Worker_Rerank_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

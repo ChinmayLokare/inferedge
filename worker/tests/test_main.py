@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
-from tests.conftest import FakeModel
+from tests.conftest import FakeModel, FakeReranker
 
 
 @pytest.fixture
@@ -141,6 +141,7 @@ class FakeJobProcessor:
 def test_lifespan_starts_and_stops_everything(monkeypatch, batching):
     FakeJobProcessor.instances.clear()
     monkeypatch.setattr(main, "EmbeddingModel", FakeModel)
+    monkeypatch.setattr(main, "RerankModel", FakeReranker)
     monkeypatch.setattr(main, "JobProcessor", FakeJobProcessor)
     monkeypatch.setenv("BATCHING_ENABLED", batching)
     monkeypatch.setenv("MAX_BATCH_SIZE", "4")
@@ -195,3 +196,53 @@ def test_unbatched_encodes_are_capped(monkeypatch, fake_model):
     assert len(results) == 6
     assert peak == 2
     assert any(r[0]["queue_wait_ms"] > 0 for r in results)
+
+
+@pytest.fixture
+def rerank_client(monkeypatch):
+    fake = FakeReranker()
+    monkeypatch.setattr(main, "reranker", fake)
+    return TestClient(main.app), fake
+
+
+def test_rerank_scores_in_request_order(rerank_client):
+    client, fake = rerank_client
+    body = client.post(
+        "/rerank",
+        json={"query": "pump pressure", "passages": ["fan noise", "pump pressure low", " pump "]},
+    ).json()
+
+    assert body["scores"] == [0.0, 2.0, 1.0]
+    assert body["model"] == "fake-reranker"
+    assert fake.calls == [("pump pressure", ["fan noise", "pump pressure low", "pump"])]
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ({"query": " ", "passages": ["a"]}, 400),
+        ({"query": "q", "passages": ["a", " "]}, 400),
+        ({"query": "q", "passages": []}, 422),
+    ],
+)
+def test_rerank_rejects_bad_input(rerank_client, body, status):
+    client, fake = rerank_client
+    assert client.post("/rerank", json=body).status_code == status
+    assert fake.calls == []
+
+
+def test_rerank_past_deadline_is_503(rerank_client):
+    client, fake = rerank_client
+    response = client.post(
+        "/rerank", json={"query": "q", "passages": ["a"]}, headers=deadline_header(-1)
+    )
+    assert response.status_code == 503 and response.json()["detail"] == "deadline_exceeded"
+    assert fake.calls == []
+
+
+def test_rerank_not_loaded_is_503(monkeypatch):
+    monkeypatch.setattr(main, "reranker", None)
+    assert (
+        TestClient(main.app).post("/rerank", json={"query": "q", "passages": ["a"]}).status_code
+        == 503
+    )

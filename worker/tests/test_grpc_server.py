@@ -9,7 +9,7 @@ import worker_pb2
 import worker_pb2_grpc
 from deadline import DeadlineExceeded
 from grpc_server import WorkerService
-from tests.conftest import FAKE_ENTRY
+from tests.conftest import FAKE_ENTRY, FAKE_RERANK_ENTRY
 
 
 class Recorder:
@@ -116,3 +116,40 @@ async def test_no_client_deadline_means_none():
         await channel.close()
         await server.stop(None)
     assert rec.calls[0][1] is None
+
+
+async def fake_rerank(query, passages, deadline):
+    words = set(query.split())
+    return {
+        "scores": [float(len(words & set(p.split()))) for p in passages],
+        "inference_ms": 2.0,
+        "queue_wait_ms": 0.5,
+    }
+
+
+async def test_rerank_over_grpc():
+    server = grpc.aio.server()
+    worker_pb2_grpc.add_WorkerServicer_to_server(
+        WorkerService(Recorder(), lambda: FAKE_ENTRY, fake_rerank, lambda: FAKE_RERANK_ENTRY),
+        server,
+    )
+    port = server.add_insecure_port("127.0.0.1:0")
+    await server.start()
+    channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+    try:
+        reply = await worker_pb2_grpc.WorkerStub(channel).Rerank(
+            worker_pb2.RerankRequest(
+                query="pump pressure", passages=["fan", "pump pressure", "pump"]
+            ),
+            timeout=2.0,
+        )
+        with pytest.raises(grpc.aio.AioRpcError) as err:
+            await worker_pb2_grpc.WorkerStub(channel).Rerank(
+                worker_pb2.RerankRequest(query="q", passages=[" "])
+            )
+    finally:
+        await channel.close()
+        await server.stop(None)
+    assert list(reply.scores) == [0.0, 2.0, 1.0]
+    assert reply.model == "fake-reranker"
+    assert err.value.code() == grpc.StatusCode.INVALID_ARGUMENT

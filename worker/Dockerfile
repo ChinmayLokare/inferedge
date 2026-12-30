@@ -12,6 +12,9 @@ COPY models/batch_table.yaml ./models/batch_table.yaml
 COPY model/minilm.onnx ./model/minilm.onnx
 COPY model/minilm.onnx.data ./model/minilm.onnx.data
 COPY model/tokenizer/ ./model/tokenizer/
+COPY model/reranker.onnx ./model/reranker.onnx
+COPY model/reranker.onnx.data ./model/reranker.onnx.data
+COPY model/reranker_tokenizer/ ./model/reranker_tokenizer/
 
 # Everything the worker needs is in the image; never reach Hugging Face.
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1

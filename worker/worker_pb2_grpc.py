@@ -39,6 +39,11 @@ class WorkerStub:
                 request_serializer=worker__pb2.InferRequest.SerializeToString,
                 response_deserializer=worker__pb2.InferResponse.FromString,
                 _registered_method=True)
+        self.Rerank = channel.unary_unary(
+                '/inferedge.v1.Worker/Rerank',
+                request_serializer=worker__pb2.RerankRequest.SerializeToString,
+                response_deserializer=worker__pb2.RerankResponse.FromString,
+                _registered_method=True)
 
 
 class WorkerServicer:
@@ -54,6 +59,14 @@ class WorkerServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def Rerank(self, request, context):
+        """Score passages against a query with the reranker (M2 step 6); same
+        error codes as Infer.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_WorkerServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -61,6 +74,11 @@ def add_WorkerServicer_to_server(servicer, server):
                     servicer.Infer,
                     request_deserializer=worker__pb2.InferRequest.FromString,
                     response_serializer=worker__pb2.InferResponse.SerializeToString,
+            ),
+            'Rerank': grpc.unary_unary_rpc_method_handler(
+                    servicer.Rerank,
+                    request_deserializer=worker__pb2.RerankRequest.FromString,
+                    response_serializer=worker__pb2.RerankResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -90,6 +108,33 @@ class Worker:
             '/inferedge.v1.Worker/Infer',
             worker__pb2.InferRequest.SerializeToString,
             worker__pb2.InferResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def Rerank(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/inferedge.v1.Worker/Rerank',
+            worker__pb2.RerankRequest.SerializeToString,
+            worker__pb2.RerankResponse.FromString,
             options,
             channel_credentials,
             insecure,

@@ -20,12 +20,46 @@ from tracing import span
 LANES = ("interactive", "bulk")
 
 Infer = Callable[[list[str], float | None, str], Awaitable[list[dict]]]
+Rerank = Callable[[str, list[str], float | None], Awaitable[dict]]
 
 
 class WorkerService(worker_pb2_grpc.WorkerServicer):
-    def __init__(self, infer: Infer, entry: Callable[[], object | None]):
+    def __init__(
+        self,
+        infer: Infer,
+        entry: Callable[[], object | None],
+        rerank: Rerank | None = None,
+        rerank_entry: Callable[[], object | None] = lambda: None,
+    ):
         self._infer = infer
         self._entry = entry
+        self._rerank = rerank
+        self._rerank_entry = rerank_entry
+
+    async def Rerank(self, request, context):  # noqa: N802 (name fixed by the proto)
+        entry = self._rerank_entry()
+        if entry is None or self._rerank is None:
+            await context.abort(grpc.StatusCode.UNAVAILABLE, "reranker is not ready")
+        query = request.query.strip()
+        passages = [p.strip() for p in request.passages]
+        if not query or not passages or any(not p for p in passages):
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, "query and passages must be non-blank"
+            )
+        remaining = context.time_remaining()
+        deadline = None if remaining is None else time.monotonic() + remaining
+        try:
+            with span("rerank", **{"inferedge.passages": len(passages)}):
+                result = await self._rerank(query, passages, deadline)  # type: ignore[misc]
+        except DeadlineExceeded:
+            await context.abort(grpc.StatusCode.DEADLINE_EXCEEDED, "deadline_exceeded")
+        return worker_pb2.RerankResponse(
+            scores=result["scores"],
+            inference_ms=result["inference_ms"],
+            queue_wait_ms=result["queue_wait_ms"],
+            model=entry.name,  # type: ignore[attr-defined]
+            model_version=entry.version,  # type: ignore[attr-defined]
+        )
 
     async def Infer(self, request, context):  # noqa: N802 (name fixed by the proto)
         entry = self._entry()
@@ -75,9 +109,17 @@ class WorkerService(worker_pb2_grpc.WorkerServicer):
         )
 
 
-async def start(port: int, infer: Infer, entry: Callable[[], object | None]) -> grpc.aio.Server:
+async def start(
+    port: int,
+    infer: Infer,
+    entry: Callable[[], object | None],
+    rerank: Rerank | None = None,
+    rerank_entry: Callable[[], object | None] = lambda: None,
+) -> grpc.aio.Server:
     server = grpc.aio.server()
-    worker_pb2_grpc.add_WorkerServicer_to_server(WorkerService(infer, entry), server)
+    worker_pb2_grpc.add_WorkerServicer_to_server(
+        WorkerService(infer, entry, rerank, rerank_entry), server
+    )
     server.add_insecure_port(f"[::]:{port}")
     await server.start()
     return server

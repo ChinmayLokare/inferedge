@@ -15,6 +15,10 @@ service Worker {
   //   INVALID_ARGUMENT   a blank text or an unknown lane
   //   UNAVAILABLE        the model or batcher isn't ready
   rpc Infer(InferRequest) returns (InferResponse);
+
+  // Score passages against a query with the reranker (M2 step 6); same
+  // error codes as Infer.
+  rpc Rerank(RerankRequest) returns (RerankResponse);
 }
 
 message InferRequest {
@@ -34,4 +38,17 @@ message InferResponse {
   string model = 2;
   string model_version = 3;
   string normalization = 4;
+}
+
+message RerankRequest {
+  string query = 1;
+  repeated string passages = 2;
+}
+
+message RerankResponse {
+  repeated float scores = 1;  // one per passage, in request order; higher is more relevant
+  double inference_ms = 2;
+  double queue_wait_ms = 3;
+  string model = 4;
+  string model_version = 5;
 }

@@ -32,6 +32,7 @@ func main() {
 		handler       http.HandlerFunc
 	}{
 		{"/v1/embed", "/v1/embed", embedHandler},
+		{"/v1/rerank", "/v1/rerank", rerankHandler},
 		{"/v1/inference", "/v1/inference", inferenceHandler}, // v1 alias until M2 (design.md 7.1)
 		{"/v1/jobs", "/v1/jobs", createJobHandler},
 		{"/v1/jobs/", "/v1/jobs/{id}", getJobHandler},

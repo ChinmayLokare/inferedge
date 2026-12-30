@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cworker.proto\x12\x0cinferedge.v1\"+\n\x0cInferRequest\x12\r\n\x05texts\x18\x01 \x03(\t\x12\x0c\n\x04lane\x18\x02 \x01(\t\"\\\n\x06Result\x12\x11\n\tembedding\x18\x01 \x03(\x02\x12\x12\n\nbatch_size\x18\x02 \x01(\x05\x12\x14\n\x0cinference_ms\x18\x03 \x01(\x01\x12\x15\n\rqueue_wait_ms\x18\x04 \x01(\x01\"s\n\rInferResponse\x12%\n\x07results\x18\x01 \x03(\x0b\x32\x14.inferedge.v1.Result\x12\r\n\x05model\x18\x02 \x01(\t\x12\x15\n\rmodel_version\x18\x03 \x01(\t\x12\x15\n\rnormalization\x18\x04 \x01(\t2J\n\x06Worker\x12@\n\x05Infer\x12\x1a.inferedge.v1.InferRequest\x1a\x1b.inferedge.v1.InferResponseB<Z:github.com/ChinmayLokare/inferedge/gateway/gen/inferedgev1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cworker.proto\x12\x0cinferedge.v1\"+\n\x0cInferRequest\x12\r\n\x05texts\x18\x01 \x03(\t\x12\x0c\n\x04lane\x18\x02 \x01(\t\"\\\n\x06Result\x12\x11\n\tembedding\x18\x01 \x03(\x02\x12\x12\n\nbatch_size\x18\x02 \x01(\x05\x12\x14\n\x0cinference_ms\x18\x03 \x01(\x01\x12\x15\n\rqueue_wait_ms\x18\x04 \x01(\x01\"s\n\rInferResponse\x12%\n\x07results\x18\x01 \x03(\x0b\x32\x14.inferedge.v1.Result\x12\r\n\x05model\x18\x02 \x01(\t\x12\x15\n\rmodel_version\x18\x03 \x01(\t\x12\x15\n\rnormalization\x18\x04 \x01(\t\"0\n\rRerankRequest\x12\r\n\x05query\x18\x01 \x01(\t\x12\x10\n\x08passages\x18\x02 \x03(\t\"s\n\x0eRerankResponse\x12\x0e\n\x06scores\x18\x01 \x03(\x02\x12\x14\n\x0cinference_ms\x18\x02 \x01(\x01\x12\x15\n\rqueue_wait_ms\x18\x03 \x01(\x01\x12\r\n\x05model\x18\x04 \x01(\t\x12\x15\n\rmodel_version\x18\x05 \x01(\t2\x8f\x01\n\x06Worker\x12@\n\x05Infer\x12\x1a.inferedge.v1.InferRequest\x1a\x1b.inferedge.v1.InferResponse\x12\x43\n\x06Rerank\x12\x1b.inferedge.v1.RerankRequest\x1a\x1c.inferedge.v1.RerankResponseB<Z:github.com/ChinmayLokare/inferedge/gateway/gen/inferedgev1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -38,6 +38,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_RESULT']._serialized_end=167
   _globals['_INFERRESPONSE']._serialized_start=169
   _globals['_INFERRESPONSE']._serialized_end=284
-  _globals['_WORKER']._serialized_start=286
-  _globals['_WORKER']._serialized_end=360
+  _globals['_RERANKREQUEST']._serialized_start=286
+  _globals['_RERANKREQUEST']._serialized_end=334
+  _globals['_RERANKRESPONSE']._serialized_start=336
+  _globals['_RERANKRESPONSE']._serialized_end=451
+  _globals['_WORKER']._serialized_start=454
+  _globals['_WORKER']._serialized_end=597
 # @@protoc_insertion_point(module_scope)

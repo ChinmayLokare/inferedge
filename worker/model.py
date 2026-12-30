@@ -81,3 +81,46 @@ class EmbeddingModel:
         # The model computes in float32; pooling upcasts to float64. Return
         # float32 so a cache hit (stored as float32) equals a miss exactly.
         return self._normalize(embeddings).astype(np.float32)
+
+
+RERANK_MODEL_NAME = os.getenv("RERANK_MODEL", "ms-marco-minilm-l6")
+
+
+class RerankModel:
+    """Cross-encoder reranker (M2 step 6): one relevance score per
+    (query, passage) pair, higher is more relevant. Loaded from the registry
+    like EmbeddingModel, with the same checksum check and thread setting."""
+
+    def __init__(self, verify: bool = True):
+        self.entry: ModelEntry = load_entry(REGISTRY_PATH, RERANK_MODEL_NAME, BASE_DIR)
+        if verify:
+            verify_artifacts(self.entry)
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            str(self.entry.tokenizer_dir), local_files_only=True
+        )
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = INTRA_OP_THREADS
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(
+            str(self.entry.onnx_path), sess_options=options, providers=["CPUExecutionProvider"]
+        )
+        print(f"Reranker {self.entry.name} version {self.entry.version} loaded", flush=True)
+
+    def score(self, query: str, passages: list[str]) -> np.ndarray:
+        encoded = self.tokenizer(
+            [query] * len(passages),
+            passages,
+            return_tensors="np",
+            padding=True,
+            truncation=True,
+            max_length=512,
+        )
+        (logits,) = self.session.run(
+            None,
+            {
+                "input_ids": encoded["input_ids"].astype(np.int64),
+                "attention_mask": encoded["attention_mask"].astype(np.int64),
+                "token_type_ids": encoded["token_type_ids"].astype(np.int64),
+            },
+        )
+        return np.asarray(logits).reshape(-1).astype(np.float32)

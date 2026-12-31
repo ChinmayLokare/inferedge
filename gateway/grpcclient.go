@@ -44,8 +44,12 @@ func initGRPC() error {
 	if grpcConn != nil {
 		_ = grpcConn.Close()
 	}
+	// round_robin spreads calls over every address the name resolves to
+	// (one per worker pod with dns:///<headless service>; workers.go). With
+	// one address it behaves like the default pick_first.
 	conn, err := grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 	)
 	if err != nil {

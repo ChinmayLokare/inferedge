@@ -6,6 +6,7 @@ a function returning the loaded model's registry entry. The request's gRPC
 deadline becomes the monotonic deadline the batcher drops expired work by.
 """
 
+import os
 import time
 from collections.abc import Awaitable, Callable
 
@@ -109,6 +110,19 @@ class WorkerService(worker_pb2_grpc.WorkerServicer):
         )
 
 
+def server_options(max_age_ms: int) -> list[tuple[str, int]]:
+    """gRPC server options. A maximum connection age makes clients reconnect
+    and re-resolve the worker service name, so the gateway's round_robin
+    finds pods that KEDA added (M2 step 9). 0 keeps connections forever."""
+    if max_age_ms <= 0:
+        return []
+    return [
+        ("grpc.max_connection_age_ms", max_age_ms),
+        # calls in flight get this long to finish before the connection closes
+        ("grpc.max_connection_age_grace_ms", 5000),
+    ]
+
+
 async def start(
     port: int,
     infer: Infer,
@@ -116,7 +130,8 @@ async def start(
     rerank: Rerank | None = None,
     rerank_entry: Callable[[], object | None] = lambda: None,
 ) -> grpc.aio.Server:
-    server = grpc.aio.server()
+    max_age_ms = int(os.getenv("GRPC_MAX_CONNECTION_AGE_MS", "30000"))
+    server = grpc.aio.server(options=server_options(max_age_ms))
     worker_pb2_grpc.add_WorkerServicer_to_server(
         WorkerService(infer, entry, rerank, rerank_entry), server
     )

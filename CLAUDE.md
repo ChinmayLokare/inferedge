@@ -105,6 +105,8 @@ make up                        # Docker Compose stack: gateway, worker, Redis, P
 make down                      # stop the Compose stack
 make cluster                   # create the local k3d cluster (stop the compose stack first; Traefik on localhost:8088)
 make deploy                    # build images, import into k3d, helm upgrade --install charts/inferedge (k3d-inferedge only)
+make keda                      # install KEDA 2.21.2 on k3d; then make deploy HELM_ARGS="--set keda.enabled=true"
+make deploy HELM_ARGS="--set llm.enabled=false --set tracing.enabled=false"   # lighter stack (memory)
 make lint                      # gofmt, go vet, golangci-lint, ruff check, ruff format --check
 make fmt                       # format Go and Python in place
 make typecheck                 # Pyright
@@ -134,4 +136,5 @@ Autopilot scenario commands get added in M4 and M5.
 - **An alert is still firing on a fresh compose Prometheus:** `--force-recreate` keeps its anonymous data volume. Use `docker compose up -d --force-recreate -V prometheus`.
 - **Benchmark slower everywhere, even at 10 RPS:** check free memory first (`host memory` in each run's `machine.txt`). Under about 500 MB free the laptop pages and every number gets worse. Close apps, then compare against a control: deploy the old images and the new ones in turn and set `BENCH_DEPLOYED_COMMIT` (see `bench/reports/m1-step3-cache-key.md`).
 - **kubectl can't reach a new k3d cluster (host.docker.internal times out):** create it with `--api-port 127.0.0.1:6550`, as `make cluster` does.
+- **Memory runs out after building images on k3d:** the WSL VM keeps the build's file cache. Free it with `docker run --rm --privileged --pid=host redis:7.4.12-alpine sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"` (deletes nothing).
 - **Ingress requests return 404:** Traefik routes by host name; use `http://inferedge.local:8088` or send `Host: inferedge.local`.

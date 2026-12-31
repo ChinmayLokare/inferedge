@@ -27,6 +27,20 @@
 - **Fix:** the worker runs at most `WORKER_ENCODE_CONCURRENCY` (2) unbatched encodes at once and checks the deadline after waiting for a slot; admission uses an average-latency budget of 100 ms (half the SLO), so the limit is 10.
 - **Result:** against step 2's settings, unbatched 50 RPS went back to 49.7 successful per second (step 2: 48.9) and 100 RPS to 52.3 (41.6); batched rows overlap step 2 ([bench/reports/m2-step3-adaptive-batcher.md](../bench/reports/m2-step3-adaptive-batcher.md)).
 
+### Problem 5: Three parts assumed exactly one worker 1️⃣
+- **Symptom:** before adding KEDA (step 9), reading the code showed that a second worker pod would get no traffic and wouldn't be seen.
+- **Cause:** (1) gRPC keeps one HTTP/2 connection, and through a normal Service that connection lands on one pod for good. (2) The gateway's interactive admission limit was fixed at one worker's 10 texts, so four workers would still be capped at one worker's share. (3) Prometheus scraped `worker:8000`, which reaches one random pod per scrape.
+- **Fix:** a headless `worker-headless` Service. The gateway dials `dns:///worker-headless:50051` with `round_robin`, and the worker closes connections after 30 s so new pods are found. The gateway counts ready workers by DNS every 5 s and multiplies the limit. Prometheus discovers pods with `dns_sd_configs`.
+- **Result:** in every dilution run each pod handled exactly 1/N of the texts ([bench/reports/m2-step9-keda.md](../bench/reports/m2-step9-keda.md)). The round-robin test fails with 20 calls and 0 when `round_robin` is removed.
+- **Lesson:** "add replicas" only works if the client, the admission math and the monitoring all count replicas too.
+
+### Problem 6: Queue depth was the wrong scaling signal 📉
+- **Symptom:** the design said to scale on interactive queue depth with a threshold. With one worker at full load (100 RPS) the average queue depth was only 1.0, peak 3 ([bench/reports/m2-step9-keda.md](../bench/reports/m2-step9-keda.md)).
+- **Cause:** admission keeps the queue short on purpose. And queue depth drops as soon as a worker is added, so a low threshold would add a worker, see the queue empty, remove it, and repeat.
+- **Fix:** scale on offered load, which doesn't change with the replica count: a new gateway counter `inferedge_offered_texts_total` (admitted and rejected texts), 70 texts/s per worker (70% of the measured 99.9). Jobs scale on Redis Streams lag.
+- **Result:** in the demo, 100 RPS gave 2 workers, idle went back to 1 after the 60 s window, and 300 jobs gave 4.
+- **Lesson:** a signal that the scaling action itself changes makes a feedback loop that oscillates. Scale on demand, not on symptoms that capacity hides.
+
 ### Result: gRPC costs nothing measurable, so it's the default 🔌
 - **What:** the same image over HTTP and gRPC, alternating, 3 runs each ([bench/reports/m2-step5-grpc.md](../bench/reports/m2-step5-grpc.md)).
 - **Result:** every row overlaps (100 RPS with batching: 88.3 against 88.6 successful per second, p95 117 against 118 ms). gRPC is the default for its typed contract and real deadlines; HTTP stays as a fallback.
@@ -51,3 +65,8 @@
 - **What:** a Helm chart (`charts/inferedge`) on a one-node k3d cluster with Traefik as the ingress (ADR-0012).
 - **Result:** the whole M2 stack (gateway, worker with two models, Redis, Prometheus, Jaeger, llama.cpp) ran in a 1.51 GiB k3d node, against about 3.8 GB for Docker Desktop's Kubernetes with only the v1 stack. Through Traefik both a 1.1 MB and a 3 MB body got the gateway's JSON 400, which closes the gap left in M1 Problem 1.
 - **Two snags:** kubectl couldn't reach the new cluster at `host.docker.internal` (fixed with `--api-port 127.0.0.1:6550`), and free host memory still fell to about 100 MB with everything deployed, so the LLM and Jaeger can be switched off in the chart.
+
+### Result: more workers spread the load and shrink batches ⚖️
+- **What:** batch dilution at 1, 2 and 4 workers on k3d, 3 runs each ([bench/reports/m2-step9-keda.md](../bench/reports/m2-step9-keda.md)).
+- **Numbers (median):** at 100 RPS the average batch went from 2.74 texts (1 worker) to 1.18 (2) and about 1.0 (4); rejections went from 3.6% to 0% with 2 workers.
+- **Limit:** four workers don't fit on this 7.9 GB laptop: two of the three runs paged heavily, and the 4-worker 100 RPS row (up to 29.6% errors) reflects that, not the platform.

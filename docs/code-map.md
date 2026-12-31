@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-30 (M2 step 8, branch `m2-k3d-helm`).
+Last checked against the code: 2026-12-31 (M2 step 9, branch `m2-keda`).
 
 ## 1. Services and their dependencies
 
@@ -40,12 +40,13 @@ There are no Go interfaces and no Python Protocols yet. Both services use packag
 | File | Functions | Types and globals |
 |---|---|---|
 | [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/rerank`, `/v1/generate`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
-| [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `tryAcquireAdmission(lane, n)`, `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane); interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS` (100 ms average budget)) or `ADMISSION_LIMIT`; bulk `BULK_ADMISSION_LIMIT` (64) |
+| [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `newGate`, `tryAcquireAdmission(lane, n)` (counts `inferedge_offered_texts_total` first), `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, atomic `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane), `perWorkerInteractiveLimit`; interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS` (100 ms average budget)) or `ADMISSION_LIMIT`, times ready workers (workers.go); bulk `BULK_ADMISSION_LIMIT` (64) |
+| [workers.go](../gateway/workers.go) | `startWorkerWatcher` (when `WORKER_REPLICAS_DNS` is set), `watchWorkers`, `refreshWorkerCount`, `setWorkerCount(n)` | looks up the headless worker service every `WORKER_REFRESH_MS` (5 s); interactive limit = per-worker limit x ready pods (at least 1; a lookup error keeps the last value); `inferedge_workers_ready` |
 | [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
 | [slo.go](../gateway/slo.go) | `observe` (wraps the writer; `done` records duration and count), `outcomeOf` | `observedWriter` (status; `writeAPIError` sets the error code), `requestDuration`, `requestsTotal` |
 | [generate.go](../gateway/generate.go) | `generateHandler` (`POST /v1/generate`), `streamGeneration` (proxies llama.cpp `/v1/chat/completions` stream as SSE; deadline or disconnect cancels upstream), `initGenerate` | `GenerateRequest`, `llmClient`, `generateModel` (`GENERATE_MODEL`), gate `generate` (`GENERATE_ADMISSION_LIMIT`, 4), metrics `inferedge_generate_first_token_seconds`, `inferedge_generate_tokens_total` |
 | [rerank.go](../gateway/rerank.go) | `rerankHandler` (`POST /v1/rerank`), `rerankPassages` (deadline, admission per passage, worker call), `rerankGRPC`, `initRerank` | `RerankRequest`, `RerankResponse`, `workerRerank`, `defaultRerankModel` (`DEFAULT_RERANK_MODEL`) |
-| [grpcclient.go](../gateway/grpcclient.go) | `initGRPC` (`WORKER_TRANSPORT` http or grpc, `WORKER_GRPC_ADDR`), `callWorkerGRPC` (same results and errors as HTTP; deadline from the context, trace context via otelgrpc) | `workerTransportMode`, `grpcConn`, `grpcWorker` |
+| [grpcclient.go](../gateway/grpcclient.go) | `initGRPC` (`WORKER_TRANSPORT` http or grpc, `WORKER_GRPC_ADDR`; `round_robin` over every address, so `dns:///worker-headless:50051` reaches every pod), `callWorkerGRPC` (same results and errors as HTTP; deadline from the context, trace context via otelgrpc) | `workerTransportMode`, `grpcConn`, `grpcWorker` |
 | [gen/inferedgev1/](../gateway/gen/inferedgev1/) | generated from [proto/inferedge/v1/worker.proto](../proto/inferedge/v1/worker.proto) by `make proto` | |
 | [tracing.go](../gateway/tracing.go) | `initTracing` (OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO`), `traced` (otelhttp server span per route), `tracedTransport` (client span + `traceparent`), `requestIDFrom` (trace ID as `request_id`), `annotate` | |
 | [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline(lane, ms)`, `deadlineError(lane, stage)` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `bulkDefaultDeadline` (`BULK_DEFAULT_DEADLINE_MS`, 30000), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`) |
@@ -108,7 +109,7 @@ classDiagram
 | File | What it holds |
 |---|---|
 | [main.py](../worker/main.py) | FastAPI app with a `lifespan` handler (calls `startup_event`, `shutdown_event`); `encode_slots` (at most `WORKER_ENCODE_CONCURRENCY` unbatched encodes at once); `/infer` reads `X-Deadline-Unix-Ms` and answers `503 {"detail": "deadline_exceeded"}`; `_infer_texts`; request and response models `InferenceRequest`, `SingleInferenceResult`, `InferenceResponse` |
-| [grpc_server.py](../worker/grpc_server.py) | `WorkerService.Rerank`, `WorkerService.Infer` (gRPC deadline → batcher deadline; INVALID_ARGUMENT, DEADLINE_EXCEEDED, UNAVAILABLE), `start(port, infer, entry)`; shares `_infer_texts` with `/infer` |
+| [grpc_server.py](../worker/grpc_server.py) | `WorkerService.Rerank`, `WorkerService.Infer` (gRPC deadline → batcher deadline; INVALID_ARGUMENT, DEADLINE_EXCEEDED, UNAVAILABLE), `server_options(max_age_ms)` (`GRPC_MAX_CONNECTION_AGE_MS`, 30 s: clients re-resolve and find new pods), `start(port, infer, entry, rerank, rerank_entry)`; shares `_infer_texts` with `/infer` |
 | `worker_pb2*.py` | generated by `make proto`; excluded from Ruff and Pyright |
 | [tracing.py](../worker/tracing.py) | `init_tracing` (FastAPI instrumentation when `OTEL_EXPORTER_OTLP_ENDPOINT` is set), `span` (child span; no-op when off) |
 | [batch_policy.py](../worker/batch_policy.py) | `adaptive_wait` (design 7.4 rule plus a utilization check), `BatchTable` (from [models/batch_table.yaml](../models/batch_table.yaml)), `ArrivalRate`, `Utilization`; no framework imports |
@@ -134,6 +135,8 @@ classDiagram
 | [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching` (k8s ConfigMap or compose recreate, `BENCH_PLATFORM`), `flush_redis`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` (+ `host_memory`), `prepare_run_dir(label)`; `BENCH_DEPLOYED_COMMIT` |
 | [bench/ab_compose.sh](../bench/ab_compose.sh) | Alternating runs of tagged image sets on compose (ADR-0010) |
 | [bench/sweep.py](../bench/sweep.py) | Rate sweep: sustainable throughput for admission |
+| [bench/dilution.py](../bench/dilution.py) | Batch dilution on k3d: sets `worker.replicas` through Helm, waits until the gateway and Prometheus see every pod, records average batch, per-pod share, throughput and p95 |
+| [bench/scale_demo.py](../bench/scale_demo.py) | KEDA demo: idle, interactive load, idle, a job burst; samples replicas every 5 s; exit 2 if replicas don't follow |
 | [bench/llm_bench.py](../bench/llm_bench.py) | Runs each LLM candidate in the pinned llama.cpp image; first token and tokens/s at 1, 4, 8 streams (unique prompts) |
 | [bench/batch_table.py](../bench/batch_table.py) | Times `encode` per batch size inside the compose worker; `--write` updates [models/batch_table.yaml](../models/batch_table.yaml) |
 | [bench/job_kill_test.py](../bench/job_kill_test.py) | Kills the compose worker mid-job and checks no job is lost |
@@ -241,6 +244,8 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | gateway | `admission_rejected_total` | counter | none (v1; still counted) |
 | gateway | `inferedge_admission_rejected_total` | counter | `lane`, `reason` (`capacity`) |
 | gateway | `inferedge_inflight_texts`, `inferedge_admission_limit` | gauge | `lane` |
+| gateway | `inferedge_offered_texts_total` | counter | `lane` (admitted and rejected; KEDA's interactive trigger) |
+| gateway | `inferedge_workers_ready` | gauge | none |
 | gateway | `async_jobs_queued_total` | counter | none |
 | gateway | `inferedge_request_duration_seconds` | histogram (0.01 to 30 s, incl. 0.2) | `lane`, `outcome` (`ok`, `rejected`, `deadline`, `invalid`, `error`) |
 | gateway | `inferedge_requests_total` | counter | `lane`, `outcome`, `code_class` |
@@ -277,7 +282,7 @@ flowchart TB
     end
 ```
 
-- **Templates:** `configmap`, `gateway`, `worker`, `redis`, `prometheus` (config, rules from `files/slo.yml`), `jaeger`, `llm` (`llm.enabled`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
+- **Templates:** `configmap`, `gateway`, `worker` (Service `worker` and headless `worker-headless`; `worker.replicas` unless KEDA owns the count), `redis`, `prometheus` (config in `_prometheus_config.tpl`, workers found through `dns_sd_configs` on `worker-headless`, restarts when config or rules change; rules from `files/slo.yml`), `jaeger` (`tracing.enabled`; off also blanks `OTEL_EXPORTER_OTLP_ENDPOINT`), `llm` (`llm.enabled`), `keda` (`keda.enabled`: ScaledObject, 1 to 4 workers on offered interactive texts/s per worker and redis-streams `lagCount` on `jobs:stream`; needs `make keda`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
 - **`make cluster` / `make deploy`:** create the cluster (API on 127.0.0.1:6550), import the `:local` images, `helm upgrade --install`.
 - **RBAC:** none yet; per-role ServiceAccounts arrive with the MCP servers in M3.
 - **Changed at runtime by:** `bench/benchmark.py` in k8s mode patches `BATCHING_ENABLED` in `inferedge-config` and restores it.
@@ -300,4 +305,4 @@ Update this file **in the same change** whenever you:
 
 ### SLO rules ([prometheus/rules/](../prometheus/rules/))
 
-`gen_slo_rules.py` holds the SLO table and writes `slo.yml` (12 recording rules `slo:<sli>:error_ratio_rate{5m,30m,1h,6h}` and 6 burn-rate alerts) and `deploy/k8s/prometheus-rules.yaml` (the same rules as a ConfigMap). `slo_test.yml` is the promtool test (`make test-rules`, also in CI). Prometheus loads `/etc/prometheus/rules/slo.yml` in both compose (bind mount) and Kubernetes (ConfigMap volume).
+`gen_slo_rules.py` holds the SLO table and writes `slo.yml` (12 recording rules `slo:<sli>:error_ratio_rate{5m,30m,1h,6h}` and 6 burn-rate alerts) and `charts/inferedge/files/slo.yml` (the chart's copy, loaded into a ConfigMap). `slo_test.yml` is the promtool test (`make test-rules`, also in CI). Prometheus loads `/etc/prometheus/rules/slo.yml` in both compose (bind mount) and Kubernetes (ConfigMap volume).

@@ -14,7 +14,7 @@ CLUSTER := inferedge
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev model parity proto up down images cluster deploy lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev model parity proto up down images cluster deploy keda lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -54,9 +54,15 @@ cluster: ## Create the local k3d cluster (k3s; Traefik ingress on localhost:8088
 deploy: images ## Deploy with Helm to the local k3d cluster only
 	@test "$$(kubectl config current-context)" = "k3d-$(CLUSTER)" || { echo "Refusing: kubectl context is not k3d-$(CLUSTER) (run make cluster)"; exit 2; }
 	k3d image import inferedge-gateway:local inferedge-worker:local -c $(CLUSTER)
-	helm upgrade --install inferedge charts/inferedge -n inferedge --create-namespace --wait --timeout 10m
+	helm upgrade --install inferedge charts/inferedge -n inferedge --create-namespace --wait --timeout 10m $(HELM_ARGS)
 	kubectl rollout restart -n inferedge deploy/worker deploy/gateway
 	kubectl rollout status -n inferedge deploy/worker --timeout=300s
+
+KEDA_VERSION := 2.21.2
+keda: ## Install KEDA (pinned) on the local k3d cluster; then make deploy HELM_ARGS="--set keda.enabled=true"
+	@test "$$(kubectl config current-context)" = "k3d-$(CLUSTER)" || { echo "Refusing: kubectl context is not k3d-$(CLUSTER)"; exit 2; }
+	helm repo add kedacore https://kedacore.github.io/charts --force-update
+	helm upgrade --install keda kedacore/keda --version $(KEDA_VERSION) -n keda --create-namespace --wait --timeout 10m --set webhooks.enabled=false
 
 lint: ## Lint and format-check Go and Python
 	cd gateway && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }

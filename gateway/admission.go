@@ -32,15 +32,25 @@ const (
 
 type admissionGate struct {
 	lane     string
-	limit    int64
+	limit    atomic.Int64 // changed at run time by the worker watcher (workers.go)
 	inFlight atomic.Int64
 }
 
-var gates = map[string]*admissionGate{
-	laneInteractive: {lane: laneInteractive, limit: 1},
-	laneBulk:        {lane: laneBulk, limit: defaultBulkAdmissionLimit},
-	laneGenerate:    {lane: laneGenerate, limit: defaultGenerateAdmission},
+func newGate(lane string, limit int64) *admissionGate {
+	g := &admissionGate{lane: lane}
+	g.limit.Store(limit)
+	return g
 }
+
+var gates = map[string]*admissionGate{
+	laneInteractive: newGate(laneInteractive, 1),
+	laneBulk:        newGate(laneBulk, defaultBulkAdmissionLimit),
+	laneGenerate:    newGate(laneGenerate, defaultGenerateAdmission),
+}
+
+// perWorkerInteractiveLimit is the interactive limit for one worker. With
+// WORKER_REPLICAS_DNS set, the gate's limit is this times the ready workers.
+var perWorkerInteractiveLimit int64 = 1
 
 // littlesLaw returns ceil(rps x target), at least 1.
 func littlesLaw(rps float64, targetMS int) int64 {
@@ -64,13 +74,14 @@ func initAdmission() {
 
 	generate := int64(envInt("GENERATE_ADMISSION_LIMIT", defaultGenerateAdmission))
 
+	perWorkerInteractiveLimit = limit
 	gates = map[string]*admissionGate{
-		laneInteractive: {lane: laneInteractive, limit: limit},
-		laneBulk:        {lane: laneBulk, limit: bulk},
-		laneGenerate:    {lane: laneGenerate, limit: generate},
+		laneInteractive: newGate(laneInteractive, limit),
+		laneBulk:        newGate(laneBulk, bulk),
+		laneGenerate:    newGate(laneGenerate, generate),
 	}
 	for name, g := range gates {
-		admissionLimit.WithLabelValues(name).Set(float64(g.limit))
+		admissionLimit.WithLabelValues(name).Set(float64(g.limit.Load()))
 	}
 	fmt.Printf("admission: interactive limit %d texts in flight (%.1f RPS x %d ms), bulk limit %d\n",
 		limit, rps, target, bulk)
@@ -82,7 +93,7 @@ func initAdmission() {
 func (g *admissionGate) tryAcquire(n int64) bool {
 	for {
 		current := g.inFlight.Load()
-		if current > 0 && current+n > g.limit {
+		if current > 0 && current+n > g.limit.Load() {
 			return false
 		}
 		if g.inFlight.CompareAndSwap(current, current+n) {
@@ -96,7 +107,11 @@ func (g *admissionGate) release(n int64) {
 	inFlightTexts.WithLabelValues(g.lane).Set(float64(g.inFlight.Add(-n)))
 }
 
-func tryAcquireAdmission(lane string, n int) bool { return gates[lane].tryAcquire(int64(n)) }
+// tryAcquireAdmission counts the texts as offered load, then admits or rejects.
+func tryAcquireAdmission(lane string, n int) bool {
+	offeredTexts.WithLabelValues(lane).Add(float64(n))
+	return gates[lane].tryAcquire(int64(n))
+}
 
 func releaseAdmission(lane string, n int) { gates[lane].release(int64(n)) }
 

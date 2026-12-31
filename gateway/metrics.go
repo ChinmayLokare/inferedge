@@ -91,6 +91,21 @@ var (
 		[]string{"lane"},
 	)
 
+	offeredTexts = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "inferedge_offered_texts_total",
+			Help: "Texts that asked for admission (admitted or rejected; cache hits excluded), by lane. KEDA scales workers on its rate (M2 step 9)",
+		},
+		[]string{"lane"},
+	)
+
+	workersReady = prometheus.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "inferedge_workers_ready",
+			Help: "Ready worker pods the gateway sees (headless service DNS; 1 without WORKER_REPLICAS_DNS)",
+		},
+	)
+
 	admissionLimit = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "inferedge_admission_limit",
@@ -121,6 +136,8 @@ func initMetrics() {
 		admissionRejectedByReason,
 		inFlightTexts,
 		admissionLimit,
+		workersReady,
+		offeredTexts,
 		requestDuration,
 		requestsTotal,
 		generateFirstToken,

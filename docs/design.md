@@ -291,6 +291,7 @@ How each model is measured:
 - **KEDA scales workers** on interactive queue depth (Prometheus scaler) and on pending job count (Redis Streams scaler).
 - **Replica range:** 1 to 4 on kind, limited by the development machine.
 - **M2 measures batch dilution:** average batch size per replica at fixed offered load, for 1, 2 and 4 replicas.
+- **Built (M2 step 9):** KEDA 2.21.2 ScaledObject in the Helm chart (`keda.enabled`). The interactive trigger is **offered load**, not queue depth: `sum(rate(inferedge_offered_texts_total{lane="interactive"}[30s]))` at 70 texts/s per worker. Queue depth stays near 1 under admission and falls when a worker is added, so it would flap (M2 Problem 6). Jobs use the redis-streams `lagCount` trigger (20 per worker). Scaling needed three fixes first: gRPC `round_robin` over a headless Service with a 30 s connection age, an admission limit multiplied by ready workers (DNS), and Prometheus DNS discovery (M2 Problem 5). Dilution at 100 RPS: average batch 2.74 → 1.18 → about 1.0 at 1, 2 and 4 replicas ([bench/reports/m2-step9-keda.md](../bench/reports/m2-step9-keda.md)).
 
 ### 7.9 Model artifacts and rollout
 

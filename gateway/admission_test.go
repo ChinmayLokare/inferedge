@@ -45,8 +45,8 @@ func TestInitAdmissionLimit(t *testing.T) {
 			t.Setenv("ADMISSION_LIMIT", tt.override)
 			initAdmission()
 
-			if gates[laneInteractive].limit != tt.want {
-				t.Errorf("limit = %d, want %d", gates[laneInteractive].limit, tt.want)
+			if gates[laneInteractive].limit.Load() != tt.want {
+				t.Errorf("limit = %d, want %d", gates[laneInteractive].limit.Load(), tt.want)
 			}
 			if got := testutil.ToFloat64(admissionLimit.WithLabelValues(laneInteractive)); got != float64(tt.want) {
 				t.Errorf("inferedge_admission_limit = %v, want %d", got, tt.want)
@@ -56,7 +56,7 @@ func TestInitAdmissionLimit(t *testing.T) {
 }
 
 func TestAdmissionCountsTexts(t *testing.T) {
-	g := &admissionGate{limit: 4}
+	g := newGate("test", 4)
 
 	steps := []struct {
 		action string
@@ -90,7 +90,7 @@ func TestAdmissionCountsTexts(t *testing.T) {
 }
 
 func TestAdmissionIsSafeUnderConcurrency(t *testing.T) {
-	g := &admissionGate{limit: 5}
+	g := newGate("test", 5)
 	done := make(chan bool)
 	var violations atomic.Int64
 	for range 200 {

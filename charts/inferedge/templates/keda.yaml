@@ -1,0 +1,35 @@
+{{- if .Values.keda.enabled }}
+# Worker autoscaling (design.md section 7.5, M2 step 9). Two triggers; the
+# HPA follows whichever asks for more replicas.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  scaleTargetRef:
+    name: worker
+  minReplicaCount: {{ .Values.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.keda.maxReplicas }}
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ .Values.keda.scaleDownStabilizationSeconds }}
+  triggers:
+    # Offered interactive load (admitted and rejected texts), which does not
+    # change when workers are added, so the replica count doesn't oscillate.
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.{{ .Release.Namespace }}.svc.cluster.local:9090
+        query: sum(rate(inferedge_offered_texts_total{lane="interactive"}[30s]))
+        threshold: {{ .Values.keda.textsPerSecondPerWorker | quote }}
+    # Jobs waiting in the stream that no worker has read yet (Redis 7+).
+    - type: redis-streams
+      metadata:
+        address: redis.{{ .Release.Namespace }}.svc.cluster.local:6379
+        stream: jobs:stream
+        consumerGroup: workers
+        lagCount: {{ .Values.keda.jobLagPerWorker | quote }}
+        activationLagCount: "0"
+{{- end }}

@@ -1,4 +1,4 @@
-# InferEdge Helm values (M2 step 8). Replaces deploy/k8s/.
+# InferEdge Helm values (M2 steps 8 and 9). Replaces deploy/k8s/.
 # Every setting the services read lives under `config` (one ConfigMap,
 # `inferedge-config`, loaded with envFrom by the gateway and the worker).
 
@@ -28,6 +28,30 @@ llm:
   sha256: 48ab3034d0dd401fbc721eb1df3217902fee7dab9078992d66431f09b7750201
   args: ["-t", "2", "-np", "4", "-c", "4096"]
 
+# Worker replicas (M2 step 9). With keda.enabled, KEDA owns the replica count
+# and `replicas` is ignored; otherwise it is fixed (the dilution runs use it).
+worker:
+  replicas: 1
+
+keda:
+  enabled: false        # needs the KEDA operator: make keda
+  minReplicas: 1
+  maxReplicas: 4        # limited by the 7.9 GB development machine (design 7.5)
+  pollingInterval: 5
+  # Offered interactive texts per second per worker (Prometheus trigger,
+  # AverageValue: replicas = offered rate / this). 70 = 70% of one worker's
+  # measured 99.9 RPS. Not queue depth: admission keeps the queue near 1 even
+  # at capacity, and it drops when a worker is added, so it would flap.
+  textsPerSecondPerWorker: "70"
+  # Jobs not yet delivered to any worker, per worker (redis-streams lagCount).
+  jobLagPerWorker: "20"
+  scaleDownStabilizationSeconds: 60
+
+# Jaeger all-in-one. Off, it isn't deployed and the services don't trace
+# (saves memory for the step 9 and 10 runs).
+tracing:
+  enabled: true
+
 ingress:
   enabled: true
   className: traefik    # built into k3s; no body-size limit of its own, so the
@@ -46,7 +70,12 @@ config:
   ADMISSION_LATENCY_TARGET_MS: "100"
   WORKER_ENCODE_CONCURRENCY: "2"
   WORKER_TRANSPORT: "grpc"
-  WORKER_GRPC_ADDR: "worker:50051"
+  # dns:/// + the headless service gives one address per ready pod, and the
+  # gateway's round_robin uses them all (M2 step 9).
+  WORKER_GRPC_ADDR: "dns:///worker-headless:50051"
+  WORKER_REPLICAS_DNS: "worker-headless"   # admission limit x ready workers
+  WORKER_REFRESH_MS: "5000"
+  GRPC_MAX_CONNECTION_AGE_MS: "30000"      # so the gateway finds new pods
   GRPC_PORT: "50051"
   BULK_EVERY_N: "4"
   ORT_INTRA_OP_THREADS: "1"

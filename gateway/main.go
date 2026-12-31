@@ -25,6 +25,7 @@ func main() {
 	initAdmission()
 	initHTTP()
 	initMetrics()
+	startWorkerWatcher(context.Background())
 
 	// Traced routes get a server span each; /healthz and /metrics don't.
 	routes := []struct {

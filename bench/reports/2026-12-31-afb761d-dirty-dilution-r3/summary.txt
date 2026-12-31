@@ -1,0 +1,10 @@
+Batch dilution (M2 step 9): fixed offered load, 1 to N worker replicas
+
+| Replicas | Offered RPS | Successful/s | p95 ms | Errors | Avg batch | Pods used | Largest pod share |
+|---|---|---|---|---|---|---|---|
+| 1 | 50 | 47.1 | 276.6 | 5.8% | 1.15 | 1 | 100% |
+| 1 | 100 | 96.5 | 104.8 | 3.4% | 2.72 | 1 | 100% |
+| 2 | 50 | 49.9 | 79.4 | 0.0% | 1.02 | 2 | 50% |
+| 2 | 100 | 94.9 | 183.1 | 4.9% | 1.26 | 2 | 50% |
+| 4 | 50 | 48.4 | 67.0 | 3.3% | 1.05 | 4 | 25% |
+| 4 | 100 | 90.1 | 87.3 | 9.9% | 1.05 | 4 | 25% |

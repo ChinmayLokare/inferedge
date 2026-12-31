@@ -4,5 +4,9 @@ metadata:
   name: inferedge-config
 data:
 {{- range $key, $value := .Values.config }}
+  {{- if and (eq $key "OTEL_EXPORTER_OTLP_ENDPOINT") (not $.Values.tracing.enabled) }}
+  {{ $key }}: ""   # tracing.enabled=false: both services switch tracing off
+  {{- else }}
   {{ $key }}: {{ $value | quote }}
+  {{- end }}
 {{- end }}

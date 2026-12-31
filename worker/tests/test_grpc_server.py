@@ -8,7 +8,7 @@ import pytest
 import worker_pb2
 import worker_pb2_grpc
 from deadline import DeadlineExceeded
-from grpc_server import WorkerService
+from grpc_server import WorkerService, server_options
 from tests.conftest import FAKE_ENTRY, FAKE_RERANK_ENTRY
 
 
@@ -153,3 +153,15 @@ async def test_rerank_over_grpc():
     assert list(reply.scores) == [0.0, 2.0, 1.0]
     assert reply.model == "fake-reranker"
     assert err.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+@pytest.mark.parametrize(
+    ("max_age_ms", "want"),
+    [
+        (30000, {"grpc.max_connection_age_ms": 30000, "grpc.max_connection_age_grace_ms": 5000}),
+        (0, {}),
+        (-1, {}),
+    ],
+)
+def test_server_options_set_connection_age(max_age_ms, want):
+    assert dict(server_options(max_age_ms)) == want

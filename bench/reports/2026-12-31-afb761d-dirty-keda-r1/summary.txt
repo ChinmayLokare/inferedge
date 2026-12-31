@@ -1,0 +1,7 @@
+KEDA scale demo (M2 step 9): 100 RPS interactive, then 300 jobs x 16 texts
+
+- interactive load: 73.6 successful/s, p95 233 ms, errors 26.4%
+- peak ready replicas under interactive load: 2 (want 2)
+- replicas at the end of the idle phase: 1 (want 1)
+- peak ready replicas while jobs were waiting: 4 (want more than 1)
+- result: replicas followed the load

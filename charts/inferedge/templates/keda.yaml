@@ -7,6 +7,10 @@ metadata:
   name: worker
 spec:
   scaleTargetRef:
+    {{- if .Values.rollouts.enabled }}
+    apiVersion: argoproj.io/v1alpha1
+    kind: Rollout
+    {{- end }}
     name: worker
   minReplicaCount: {{ .Values.keda.minReplicas }}
   maxReplicaCount: {{ .Values.keda.maxReplicas }}

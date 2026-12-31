@@ -14,7 +14,7 @@ CLUSTER := inferedge
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev model parity proto up down images cluster deploy keda lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev model parity proto up down images cluster deploy keda argo lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -63,6 +63,17 @@ keda: ## Install KEDA (pinned) on the local k3d cluster; then make deploy HELM_A
 	@test "$$(kubectl config current-context)" = "k3d-$(CLUSTER)" || { echo "Refusing: kubectl context is not k3d-$(CLUSTER)"; exit 2; }
 	helm repo add kedacore https://kedacore.github.io/charts --force-update
 	helm upgrade --install keda kedacore/keda --version $(KEDA_VERSION) -n keda --create-namespace --wait --timeout 10m --set webhooks.enabled=false
+
+ARGO_CD_VERSION := v3.6.7
+ARGO_ROLLOUTS_VERSION := v1.11.0
+argo: ## Install Argo Rollouts and Argo CD (core mode, pinned) on k3d, then the inferedge Application
+	@test "$$(kubectl config current-context)" = "k3d-$(CLUSTER)" || { echo "Refusing: kubectl context is not k3d-$(CLUSTER)"; exit 2; }
+	kubectl create namespace argo-rollouts --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply --server-side -n argo-rollouts -f https://github.com/argoproj/argo-rollouts/releases/download/$(ARGO_ROLLOUTS_VERSION)/install.yaml
+	kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply --server-side -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/core-install.yaml
+	kubectl rollout status -n argocd statefulset/argocd-application-controller --timeout=300s
+	kubectl apply -f deploy/argo/inferedge-app.yaml
 
 lint: ## Lint and format-check Go and Python
 	cd gateway && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }

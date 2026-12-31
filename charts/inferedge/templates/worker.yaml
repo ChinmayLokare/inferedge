@@ -1,5 +1,14 @@
+{{- if .Values.rollouts.enabled }}
+# Argo Rollouts canary (design.md 7.9, M2 step 10). No traffic router: the
+# gateway's round_robin sends each pod an equal share, so a step's weight
+# becomes canary pods / all pods (with 1 stable pod, 10% and 50% both mean
+# 1 canary pod, about half the calls).
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+{{- else }}
 apiVersion: apps/v1
 kind: Deployment
+{{- end }}
 metadata:
   name: worker
 spec:
@@ -8,6 +17,22 @@ spec:
   {{- end }}
   selector:
     matchLabels: {app: worker}
+  {{- if .Values.rollouts.enabled }}
+  strategy:
+    canary:
+      # Checks the canary pods only (by pod-template hash) for the whole
+      # rollout; one failed measurement aborts and scales the canary away.
+      analysis:
+        templates: [{templateName: worker-canary}]
+        args:
+          - name: canary-hash
+            valueFrom: {podTemplateHashValue: Latest}
+      steps:
+        {{- range .Values.rollouts.steps }}
+        - setWeight: {{ .weight }}
+        - pause: {duration: {{ .pause | quote }}}
+        {{- end }}
+  {{- end }}
   template:
     metadata:
       labels: {app: worker}
@@ -20,6 +45,14 @@ spec:
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 8000}, {containerPort: 50051}]
           envFrom: [{configMapRef: {name: inferedge-config}}]
+          {{- with .Values.worker.env }}
+          # Per-version settings: override the shared ConfigMap for this pod
+          # template only, so a canary can carry a change the stable pods don't.
+          env:
+            {{- range $key, $value := . }}
+            - {name: {{ $key }}, value: {{ $value | quote }}}
+            {{- end }}
+          {{- end }}
           readinessProbe: {httpGet: {path: /healthz, port: 8000}, initialDelaySeconds: 10, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: 8000}, initialDelaySeconds: 30, periodSeconds: 10}
           resources: {{- toYaml .Values.resources.worker | nindent 12 }}

@@ -6,12 +6,16 @@ rule_files:
 scrape_configs:
   - job_name: inferedge-gateway
     static_configs: [{targets: ["gateway:8080"]}]
-  # Every worker pod, through the headless service (a static target on
-  # the normal Service would scrape one random pod each time).
+  # Every worker pod, found through the Kubernetes API (read-only RBAC in
+  # prometheus.yaml). Pod labels come along, so canary pods can be told
+  # apart by rollouts_pod_template_hash (M2 step 10).
   - job_name: inferedge-worker
-    dns_sd_configs:
-      - names: ["worker-headless.{{ .Release.Namespace }}.svc.cluster.local"]
-        type: A
-        port: 8000
-        refresh_interval: 5s
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: ["{{ .Release.Namespace }}"]}
+    relabel_configs:
+      - {source_labels: [__meta_kubernetes_pod_label_app], regex: worker, action: keep}
+      - {source_labels: [__meta_kubernetes_pod_container_port_number], regex: "8000", action: keep}
+      - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
+      - {source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash], target_label: rollouts_pod_template_hash}
 {{- end }}

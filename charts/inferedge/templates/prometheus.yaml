@@ -30,6 +30,7 @@ spec:
         checksum/rules: {{ .Files.Get "files/slo.yml" | sha256sum }}
         checksum/config: {{ include "inferedge.prometheusConfig" . | sha256sum }}
     spec:
+      serviceAccountName: prometheus
       containers:
         - name: prometheus
           image: {{ .Values.images.prometheus }}
@@ -50,3 +51,26 @@ metadata:
 spec:
   selector: {app: prometheus}
   ports: [{port: 9090, targetPort: 9090}]
+---
+# Read-only: list and watch pods in this namespace for worker discovery.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-discovery
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-discovery
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: prometheus-discovery}
+subjects:
+  - {kind: ServiceAccount, name: prometheus}

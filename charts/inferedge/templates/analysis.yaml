@@ -1,0 +1,51 @@
+{{- if .Values.rollouts.enabled }}
+# Canary checks (design.md 7.9): error rate and p95 of the canary pods only.
+# Worker metrics carry the pod-template hash through Prometheus' Kubernetes
+# pod discovery (prometheus.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: worker-canary
+spec:
+  args:
+    - name: canary-hash
+  metrics:
+    # The canary must get calls, or the checks below pass on no data. A new
+    # pod gets calls once the gateway's gRPC connections age out (30 s).
+    - name: canary-traffic
+      initialDelay: {{ .Values.rollouts.analysis.initialDelay }}
+      interval: {{ .Values.rollouts.analysis.interval }}
+      failureLimit: 0
+      successCondition: result[0] >= {{ .Values.rollouts.analysis.minRequestsPerSecond }}
+      provider:
+        prometheus:
+          address: http://prometheus.{{ .Release.Namespace }}.svc.cluster.local:9090
+          query: |
+            (sum(rate(inference_requests_total{job="inferedge-worker",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[1m])) or vector(0))
+            + (sum(rate(inferedge_deadline_dropped_total{job="inferedge-worker",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[1m])) or vector(0))
+    # Share of the canary's requests dropped for their deadline.
+    - name: deadline-drop-ratio
+      initialDelay: {{ .Values.rollouts.analysis.initialDelay }}
+      interval: {{ .Values.rollouts.analysis.interval }}
+      failureLimit: 0
+      successCondition: result[0] <= {{ .Values.rollouts.analysis.maxErrorRatio }}
+      provider:
+        prometheus:
+          address: http://prometheus.{{ .Release.Namespace }}.svc.cluster.local:9090
+          query: |
+            (sum(rate(inferedge_deadline_dropped_total{job="inferedge-worker",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[1m])) or vector(0))
+            /
+            clamp_min((sum(rate(inference_requests_total{job="inferedge-worker",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[1m])) or vector(0))
+              + (sum(rate(inferedge_deadline_dropped_total{job="inferedge-worker",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[1m])) or vector(0)), 0.001)
+    # p95 time from arrival at the canary to the start of its batch.
+    - name: queue-wait-p95
+      initialDelay: {{ .Values.rollouts.analysis.initialDelay }}
+      interval: {{ .Values.rollouts.analysis.interval }}
+      failureLimit: 0
+      successCondition: result[0] <= {{ .Values.rollouts.analysis.maxQueueWaitP95Seconds }}
+      provider:
+        prometheus:
+          address: http://prometheus.{{ .Release.Namespace }}.svc.cluster.local:9090
+          query: |
+            histogram_quantile(0.95, sum by (le) (rate(inferedge_queue_wait_seconds_bucket{job="inferedge-worker",lane="interactive",rollouts_pod_template_hash="{{ "{{" }}args.canary-hash{{ "}}" }}"}[1m]))) or vector(0)
+{{- end }}

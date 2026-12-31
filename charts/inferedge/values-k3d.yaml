@@ -1,0 +1,16 @@
+# Laptop profile for the k3d cluster (7.9 GB machine), used by Argo CD
+# (deploy/argo/inferedge-app.yaml) on top of values.yaml. Off to save memory:
+# llama.cpp, Jaeger and the reranker. On: KEDA autoscaling and the Argo
+# Rollouts canary.
+llm:
+  enabled: false
+tracing:
+  enabled: false
+keda:
+  enabled: true
+rollouts:
+  enabled: true
+config:
+  RERANK_ENABLED: "false"
+worker:
+  env: {}

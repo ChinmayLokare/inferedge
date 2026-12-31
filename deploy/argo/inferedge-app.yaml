@@ -1,0 +1,31 @@
+# Argo CD Application (design.md 8.7, M2 step 10): the k3d cluster follows the
+# chart in git. A change reaches the cluster only through a commit; worker
+# changes then go through the Argo Rollouts canary (charts/inferedge,
+# rollouts.enabled in values-k3d.yaml). Argo CD runs in core mode (no UI, no
+# SSO) to fit the development machine: make argo.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: inferedge
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ChinmayLokare/inferedge.git
+    targetRevision: m2-canary   # the step branch; main once M2 is merged
+    path: charts/inferedge
+    helm:
+      releaseName: inferedge
+      valueFiles: [values.yaml, values-k3d.yaml]
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: inferedge
+  syncPolicy:
+    automated:
+      selfHeal: true   # drift from git is put back
+      prune: false     # nothing is deleted without a person
+  # KEDA owns the worker's replica count.
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers: [/spec/replicas]

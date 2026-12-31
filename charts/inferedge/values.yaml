@@ -32,6 +32,21 @@ llm:
 # and `replicas` is ignored; otherwise it is fixed (the dilution runs use it).
 worker:
   replicas: 1
+  env: {}               # per-version overrides of the ConfigMap (canary changes)
+
+# Argo Rollouts canary for the worker (design 7.9, M2 step 10). Needs the
+# Argo Rollouts controller: make argo.
+rollouts:
+  enabled: false
+  steps:                # weight 100 is the implicit last step
+    - {weight: 10, pause: 90s}
+    - {weight: 50, pause: 90s}
+  analysis:
+    initialDelay: 60s                # pod start + gateway reconnect (30 s age)
+    interval: 20s
+    minRequestsPerSecond: "1"        # the canary must be getting calls
+    maxErrorRatio: "0.05"            # deadline drops / requests on the canary
+    maxQueueWaitP95Seconds: "0.1"    # the 100 ms admission budget
 
 keda:
   enabled: false        # needs the KEDA operator: make keda

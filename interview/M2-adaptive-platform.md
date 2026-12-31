@@ -41,6 +41,12 @@
 - **Result:** in the demo, 100 RPS gave 2 workers, idle went back to 1 after the 60 s window, and 300 jobs gave 4.
 - **Lesson:** a signal that the scaling action itself changes makes a feedback loop that oscillates. Scale on demand, not on symptoms that capacity hides.
 
+### Problem 7: Three small walls on the way to a canary 🧱
+- **Symptom:** installing and wiring Argo (step 10) failed three times: `kubectl apply` refused two Argo Rollouts CRDs; the Argo CD Application said its project didn't exist; and `helm upgrade --wait` timed out on the new worker Rollout and marked the release failed.
+- **Cause:** (1) client-side apply stores the whole object in an annotation, limited to 256 KiB, and those CRDs are bigger. (2) Argo CD's API server creates the `default` project, and core mode has no API server. (3) Helm 4's readiness check doesn't understand Argo Rollouts' status.
+- **Fix:** `kubectl apply --server-side`; a dedicated `AppProject` limited to this repository and namespace (tighter than `default` anyway); Argo CD manages the release, so Helm's wait no longer matters.
+- **Lesson:** "lean install" modes leave out pieces other parts quietly expect. Read what core mode drops before relying on it.
+
 ### Result: gRPC costs nothing measurable, so it's the default 🔌
 - **What:** the same image over HTTP and gRPC, alternating, 3 runs each ([bench/reports/m2-step5-grpc.md](../bench/reports/m2-step5-grpc.md)).
 - **Result:** every row overlaps (100 RPS with batching: 88.3 against 88.6 successful per second, p95 117 against 118 ms). gRPC is the default for its typed contract and real deadlines; HTTP stays as a fallback.
@@ -70,3 +76,8 @@
 - **What:** batch dilution at 1, 2 and 4 workers on k3d, 3 runs each ([bench/reports/m2-step9-keda.md](../bench/reports/m2-step9-keda.md)).
 - **Numbers (median):** at 100 RPS the average batch went from 2.74 texts (1 worker) to 1.18 (2) and about 1.0 (4); rejections went from 3.6% to 0% with 2 workers.
 - **Limit:** four workers don't fit on this 7.9 GB laptop: two of the three runs paged heavily, and the 4-worker 100 RPS row (up to 29.6% errors) reflects that, not the platform.
+
+### Result: a bad worker version rolls itself back 🔙
+- **What:** a worker canary through git, Argo CD and Argo Rollouts, checked on the canary pods only ([bench/reports/m2-step10-canary.md](../bench/reports/m2-step10-canary.md)).
+- **Numbers:** a harmless change was promoted after both pauses (canary p95 queue wait 18 to 24 ms, no drops). The running-example incident, `MAX_WAIT_MS=500`, was rolled back 61 s after the canary started: p95 queue wait 476 ms against a 100 ms limit, 23.6% of its requests dropped against 5%.
+- **Detail that mattered:** a canary that gets no calls would pass on "no data", so a traffic check comes first, after a 60 s delay for the gateway to find the new pod.

@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-31 (M2 step 9, branch `m2-keda`).
+Last checked against the code: 2026-12-31 (M2 step 10, branch `m2-canary`).
 
 ## 1. Services and their dependencies
 
@@ -136,6 +136,7 @@ classDiagram
 | [bench/ab_compose.sh](../bench/ab_compose.sh) | Alternating runs of tagged image sets on compose (ADR-0010) |
 | [bench/sweep.py](../bench/sweep.py) | Rate sweep: sustainable throughput for admission |
 | [bench/dilution.py](../bench/dilution.py) | Batch dilution on k3d: sets `worker.replicas` through Helm, waits until the gateway and Prometheus see every pod, records average batch, per-pod share, throughput and p95 |
+| [bench/canary_demo.py](../bench/canary_demo.py) | Follows one Argo Rollouts canary under steady load until it is promoted (exit 0) or rolled back (exit 2); samples the Rollout and its analysis every 5 s |
 | [bench/scale_demo.py](../bench/scale_demo.py) | KEDA demo: idle, interactive load, idle, a job burst; samples replicas every 5 s; exit 2 if replicas don't follow |
 | [bench/llm_bench.py](../bench/llm_bench.py) | Runs each LLM candidate in the pinned llama.cpp image; first token and tokens/s at 1, 4, 8 streams (unique prompts) |
 | [bench/batch_table.py](../bench/batch_table.py) | Times `encode` per batch size inside the compose worker; `--write` updates [models/batch_table.yaml](../models/batch_table.yaml) |
@@ -282,7 +283,9 @@ flowchart TB
     end
 ```
 
-- **Templates:** `configmap`, `gateway`, `worker` (Service `worker` and headless `worker-headless`; `worker.replicas` unless KEDA owns the count), `redis`, `prometheus` (config in `_prometheus_config.tpl`, workers found through `dns_sd_configs` on `worker-headless`, restarts when config or rules change; rules from `files/slo.yml`), `jaeger` (`tracing.enabled`; off also blanks `OTEL_EXPORTER_OTLP_ENDPOINT`), `llm` (`llm.enabled`), `keda` (`keda.enabled`: ScaledObject, 1 to 4 workers on offered interactive texts/s per worker and redis-streams `lagCount` on `jobs:stream`; needs `make keda`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
+- **Templates:** `configmap`, `gateway`, `worker` (a Deployment, or an Argo Rollouts `Rollout` with `rollouts.enabled`: canary steps from `rollouts.steps`, background analysis `worker-canary`; `worker.env` overrides the ConfigMap per pod template; Service `worker` and headless `worker-headless`; `worker.replicas` unless KEDA owns the count), `analysis` (`AnalysisTemplate worker-canary`: canary traffic >= 1/s, deadline-drop ratio <= 5%, p95 queue wait <= 100 ms, on the canary's `rollouts_pod_template_hash`), `redis`, `prometheus` (config in `_prometheus_config.tpl`; workers found through Kubernetes pod discovery with a read-only Role, labels `pod` and `rollouts_pod_template_hash`; restarts when config or rules change; rules from `files/slo.yml`), `jaeger` (`tracing.enabled`; off also blanks `OTEL_EXPORTER_OTLP_ENDPOINT`), `llm` (`llm.enabled`), `keda` (`keda.enabled`: ScaledObject on the Deployment or the Rollout, 1 to 4 workers on offered interactive texts/s per worker and redis-streams `lagCount` on `jobs:stream`; needs `make keda`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
+- **Profiles:** [values-k3d.yaml](../charts/inferedge/values-k3d.yaml) is the laptop profile Argo CD uses (no llama.cpp, Jaeger or reranker; KEDA and Rollouts on).
+- **GitOps:** [deploy/argo/](../deploy/argo/) holds the Argo CD `AppProject` (this repo, the `inferedge` namespace) and the `Application` (path `charts/inferedge`, values `values.yaml` + `values-k3d.yaml`, automated sync with self-heal, no prune; ignores the Rollout's replicas, which KEDA owns). `make argo` installs Argo Rollouts v1.11.0 and Argo CD v3.6.7 core mode, then both.
 - **`make cluster` / `make deploy`:** create the cluster (API on 127.0.0.1:6550), import the `:local` images, `helm upgrade --install`.
 - **RBAC:** none yet; per-role ServiceAccounts arrive with the MCP servers in M3.
 - **Changed at runtime by:** `bench/benchmark.py` in k8s mode patches `BATCHING_ENABLED` in `inferedge-config` and restores it.

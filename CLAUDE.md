@@ -93,6 +93,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-29: M2 plan approved (12 steps, design.md section 15). Kubernetes moves to k3d (lighter control plane, Traefik ingress); Argo CD in core mode; the small LLM is chosen by measurement.
 - 2026-12-29: trace sample ratio 0.1 (1.0 cost 10–20% under overload).
 - 2026-12-29 (M2): `ORT_INTRA_OP_THREADS=1` (8 threads in a 1.5-CPU container were throttled); capacity 99.9 RPS, admission limit 20; batching default no wait (ADR-0011); M2 step 4 (feedback controller) dropped.
+- 2026-12-31 (M2): KEDA scales workers on offered texts/s (not queue depth, which flaps); the worker canary runs through Argo CD core and Argo Rollouts with analysis on the canary pods only.
 
 ## 5. Commands
 
@@ -107,6 +108,7 @@ make cluster                   # create the local k3d cluster (stop the compose 
 make deploy                    # build images, import into k3d, helm upgrade --install charts/inferedge (k3d-inferedge only)
 make keda                      # install KEDA 2.21.2 on k3d; then make deploy HELM_ARGS="--set keda.enabled=true"
 make deploy HELM_ARGS="--set llm.enabled=false --set tracing.enabled=false"   # lighter stack (memory)
+make argo                      # Argo Rollouts + Argo CD core (pinned) on k3d; the cluster then follows charts/inferedge + values-k3d.yaml from git
 make lint                      # gofmt, go vet, golangci-lint, ruff check, ruff format --check
 make fmt                       # format Go and Python in place
 make typecheck                 # Pyright
@@ -137,4 +139,6 @@ Autopilot scenario commands get added in M4 and M5.
 - **Benchmark slower everywhere, even at 10 RPS:** check free memory first (`host memory` in each run's `machine.txt`). Under about 500 MB free the laptop pages and every number gets worse. Close apps, then compare against a control: deploy the old images and the new ones in turn and set `BENCH_DEPLOYED_COMMIT` (see `bench/reports/m1-step3-cache-key.md`).
 - **kubectl can't reach a new k3d cluster (host.docker.internal times out):** create it with `--api-port 127.0.0.1:6550`, as `make cluster` does.
 - **Memory runs out after building images on k3d:** the WSL VM keeps the build's file cache. Free it with `docker run --rm --privileged --pid=host redis:7.4.12-alpine sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"` (deletes nothing).
+- **Argo CD puts back a `helm upgrade` or ConfigMap edit on k3d:** the Application self-heals to git. Change the chart in git, or remove the Application (`kubectl delete -f deploy/argo/inferedge-app.yaml`; it has no finalizer, so the workloads stay) before `bench/dilution.py` or `make bench`.
+- **`helm upgrade --wait` fails with `Rollout ... not ready`:** Helm 4 can't read Argo Rollouts status; the resources were applied. Let Argo CD manage the release.
 - **Ingress requests return 404:** Traefik routes by host name; use `http://inferedge.local:8088` or send `Host: inferedge.local`.

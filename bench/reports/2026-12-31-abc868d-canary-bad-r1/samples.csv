@@ -1,0 +1,14 @@
+phase,step,abort,stable_hash,canary_hash,stable_pods,canary_pods,analysis,analysis_message,t_s
+Healthy,4,False,db9dd688f,db9dd688f,1,0,Successful,Run Terminated,1
+Healthy,4,False,db9dd688f,db9dd688f,1,0,Successful,Run Terminated,8
+Progressing,0,False,db9dd688f,6dfddc78f5,1,0,Running,,14
+Progressing,0,False,db9dd688f,6dfddc78f5,1,0,Running,,20
+Progressing,0,False,db9dd688f,6dfddc78f5,1,0,Running,,27
+Progressing,0,False,db9dd688f,6dfddc78f5,1,1,Running,,33
+Paused,1,False,db9dd688f,6dfddc78f5,1,1,Running,,39
+Paused,1,False,db9dd688f,6dfddc78f5,1,1,Running,,45
+Paused,1,False,db9dd688f,6dfddc78f5,1,1,Running,,50
+Paused,1,False,db9dd688f,6dfddc78f5,1,1,Running,,56
+Paused,1,False,db9dd688f,6dfddc78f5,1,1,Running,,63
+Paused,1,False,db9dd688f,6dfddc78f5,1,1,Running,,69
+Degraded,0,True,db9dd688f,6dfddc78f5,1,0,Failed,"Metric ""deadline-drop-ratio"" assessed Failed due to failed (1) > failureLimit (0)",75

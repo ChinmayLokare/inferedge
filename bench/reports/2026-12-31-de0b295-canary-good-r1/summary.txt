@@ -1,0 +1,6 @@
+Canary demo (good): promoted
+
+- old stable pods: 6b8f7fb6d8; canary pods: db9dd688f
+- canary started at 20 s, ended at 220 s (sampled every 5 s)
+- last analysis run: Successful Run Terminated
+- steady load during the demo: 30 RPS offered, 26.7 successful/s, p95 195 ms, errors 9.6% (503:626)

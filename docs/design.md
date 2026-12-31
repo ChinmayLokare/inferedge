@@ -302,6 +302,7 @@ How each model is measured:
   1. A canary takes 10% of traffic, then 50%, then 100%.
   2. A Prometheus `AnalysisTemplate` checks error rate and p95 at each step.
   3. A failed analysis rolls back automatically.
+- **Built (M2 step 10):** the worker is a `Rollout` (chart `rollouts.enabled`), synced by Argo CD core mode from git ([deploy/argo/](../deploy/argo/)). The analysis checks the canary pods only, by pod-template hash: traffic of at least 1 request/s (so no data can't pass), deadline-drop ratio at most 5%, p95 queue wait at most 100 ms. There's no traffic router, so a weight becomes canary pods over all pods (with one stable pod, 10% and 50% both mean one canary pod). Measured: a harmless change was promoted; `MAX_WAIT_MS=500` was rolled back 61 s after the canary started (p95 queue wait 476 ms, drop ratio 23.6%) ([bench/reports/m2-step10-canary.md](../bench/reports/m2-step10-canary.md)).
 
 ### 7.10 Observability and SLOs
 

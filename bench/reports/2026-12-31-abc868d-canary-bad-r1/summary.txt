@@ -1,0 +1,6 @@
+Canary demo (bad): rolled back
+
+- old stable pods: db9dd688f; canary pods: 6dfddc78f5
+- canary started at 14 s, ended at 75 s (sampled every 5 s)
+- last analysis run: Failed Metric "deadline-drop-ratio" assessed Failed due to failed (1) > failureLimit (0)
+- steady load during the demo: 30 RPS offered, 21.2 successful/s, p95 473 ms, errors 27.3% (503:597)

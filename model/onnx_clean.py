@@ -39,3 +39,40 @@ def clean_file(path: Path) -> int:
     removed = strip_node_metadata(model)
     onnx.save(model, str(path))
     return removed
+
+
+def fingerprint(path: Path) -> dict[str, str]:
+    """A short hash of each part of the graph file, to find which part
+    differs between two machines (printed by CI as annotations)."""
+    import hashlib
+
+    model = onnx.load(str(path), load_external_data=False)
+
+    def h(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()[:10]
+
+    g = model.graph
+    parts = {
+        "producer": f"{model.producer_name} {model.producer_version} ir{model.ir_version}",
+        "opsets": h(b"".join(o.SerializeToString() for o in model.opset_import)),
+        "model_metadata": h(b"".join(p.SerializeToString() for p in model.metadata_props)),
+        "graph_metadata": h(b"".join(p.SerializeToString() for p in g.metadata_props)),
+        "nodes": h(b"".join(n.SerializeToString() for n in g.node)),
+        "node_names": h("\n".join(n.name for n in g.node).encode()),
+        "initializers": h(b"".join(t.SerializeToString() for t in g.initializer)),
+        "inputs_outputs": h(b"".join(v.SerializeToString() for v in [*g.input, *g.output])),
+        "value_info": h(b"".join(v.SerializeToString() for v in g.value_info)),
+        "functions": h(b"".join(f.SerializeToString() for f in model.functions)),
+        "doc": h((model.doc_string + g.doc_string).encode()),
+    }
+    for p in g.metadata_props:
+        parts[f"graph_metadata[{p.key}]"] = h(p.value.encode())
+    return parts
+
+
+if __name__ == "__main__":
+    import sys
+
+    for arg in sys.argv[1:]:
+        for key, value in fingerprint(Path(arg)).items():
+            print(f"{Path(arg).name} {key} {value}")

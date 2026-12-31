@@ -84,6 +84,7 @@ jobs:
           # The worker refuses files whose sha256 differs from models/registry.yaml.
           # The LLM's GGUF isn't fetched in CI, so its line says MISSING.
           .venv/bin/python model/registry_tool.py check | sed 's/^/::notice::/' || true
+          .venv/bin/python model/onnx_clean.py model/minilm.onnx | sed 's/^/::notice::/' || true
       - name: Start redis, worker and gateway
         env:
           OTEL_EXPORTER_OTLP_ENDPOINT: ""   # no Jaeger in CI

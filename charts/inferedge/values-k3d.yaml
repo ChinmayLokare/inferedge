@@ -13,4 +13,5 @@ rollouts:
 config:
   RERANK_ENABLED: "false"
 worker:
-  env: {}
+  env:
+    WORKER_RELEASE: "m2-canary-good"   # harmless change: a new pod template

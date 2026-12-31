@@ -67,6 +67,11 @@ def fingerprint(path: Path) -> dict[str, str]:
     }
     for p in g.metadata_props:
         parts[f"graph_metadata[{p.key}]"] = h(p.value.encode())
+    by_op: dict[str, list[bytes]] = {}
+    for n in g.node:
+        by_op.setdefault(n.op_type, []).append(n.SerializeToString())
+    for op, blobs in sorted(by_op.items()):
+        parts[f"op[{op}]x{len(blobs)}"] = h(b"".join(blobs))[:6]
     return parts
 
 

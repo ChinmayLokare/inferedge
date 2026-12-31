@@ -2,6 +2,7 @@ from pathlib import Path
 
 import torch
 import yaml
+from onnx_clean import clean_file
 from transformers import AutoModel, AutoTokenizer
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -50,7 +51,8 @@ def main():
         opset_version=17,
     )
 
-    print("ONNX export complete.")
+    removed = clean_file(OUTPUT_PATH)  # same bytes on every machine
+    print(f"ONNX export complete ({removed} debug metadata entries removed).")
 
     # The worker loads the tokenizer from this folder, so it starts offline.
     tokenizer.save_pretrained(str(TOKENIZER_DIR))

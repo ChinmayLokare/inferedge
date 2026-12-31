@@ -16,7 +16,7 @@ models:
     artifacts:
       onnx:
         path: model/minilm.onnx
-        sha256: "a0af69fef668b38782ff8033647729d4424ffd8179a93feb78a402226ed5eb89"
+        sha256: "3c225444af63512ac763c64af2b5e2ac2cd7ed9349c12d6b80acb97876ac8219"
       onnx_data:
         path: model/minilm.onnx.data
         sha256: "7719b7fdd97aef296aadece77cc833ba52b22aca18ff1a71c6ced20215235d7e"
@@ -33,7 +33,7 @@ models:
     artifacts:
       onnx:
         path: model/reranker.onnx
-        sha256: "b3eb91d5ec2da68bf522b1b1de8c0eca19c73dae56c863425d2470868d7e9bfa"
+        sha256: "26ffd9dcb9e21650891a3c4ee9dfb14dc68665c341e15695f6a278f521cc6a65"
       onnx_data:
         path: model/reranker.onnx.data
         sha256: "54c9883225e946d267644389b6d3f92221a6d7b8e96dae78b5021bab420c8eac"

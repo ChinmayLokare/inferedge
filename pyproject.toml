@@ -23,7 +23,7 @@ asyncio_default_fixture_loop_scope = "function"
 [tool.pyright]
 include = ["worker", "bench", "model"]
 exclude = ["**/.venv", "**/__pycache__", "worker/worker_pb2*"]
-extraPaths = ["worker"]
+extraPaths = ["worker", "model"]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"
 venvPath = "."

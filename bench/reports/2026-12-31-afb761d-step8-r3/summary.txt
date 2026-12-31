@@ -1,0 +1,54 @@
+InferEdge Benchmark Summary
+============================================================
+p50/p95/p99 cover successful requests only (v1 definition).
+'incl. failures' counts every request at the latency it ended.
+
+10 RPS
+------------------------------
+No batching p95: 38.60 ms
+Batching p95: 51.19 ms
+p95 change: +32.61%
+No batching throughput: 10.05 RPS
+Batching throughput: 10.03 RPS
+Throughput change: -0.16%
+Average batch size: 1.04
+No batching error rate: 0.00% [none]
+Batching error rate: 0.00% [none]
+No batching p95 incl. failures: 38.60 ms
+Batching p95 incl. failures: 51.19 ms
+
+50 RPS
+------------------------------
+No batching p95: 188.48 ms
+Batching p95: 48.05 ms
+p95 change: -74.51%
+No batching throughput: 49.00 RPS
+Batching throughput: 49.99 RPS
+Throughput change: +2.02%
+Average batch size: 1.53
+No batching error rate: 1.90% [503:19]
+Batching error rate: 0.00% [none]
+No batching p95 incl. failures: 186.93 ms
+Batching p95 incl. failures: 48.05 ms
+
+100 RPS
+------------------------------
+No batching p95: 274.77 ms
+Batching p95: 104.83 ms
+p95 change: -61.85%
+No batching throughput: 59.74 RPS
+Batching throughput: 89.34 RPS
+Throughput change: +49.54%
+Average batch size: 5.31
+No batching error rate: 40.05% [503:801]
+Batching error rate: 10.45% [503:209]
+No batching p95 incl. failures: 251.52 ms
+Batching p95 incl. failures: 103.69 ms
+
+Cache workload
+------------------------------
+Cache hit rate: 68.60%
+p50 latency: 2.90 ms
+p95 latency: 40.67 ms
+Achieved throughput: 49.97 RPS
+Error rate: 0.00%

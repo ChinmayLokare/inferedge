@@ -15,3 +15,4 @@ config:
 worker:
   env:
     WORKER_RELEASE: "m2-canary-good"   # harmless change: a new pod template
+    MAX_WAIT_MS: "500"   # the running-example incident: should be rolled back

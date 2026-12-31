@@ -73,7 +73,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 |---|---|
 | M0 Baseline and skeleton | ✅ done 2026-12-27; merged to `main` 2026-12-29 |
 | M1 Fix and measure | ✅ done 2026-12-29; merged to `main` 2026-12-29 (fast-forward through the 11 step branches) |
-| M2 Adaptive platform | ✅ done 2026-12-31 (11 steps; step 4 dropped by measurement, ADR-0011) |
+| M2 Adaptive platform | ✅ done 2026-12-31 (11 steps; step 4 dropped by measurement, ADR-0011); merged to `main` 2026-12-31 (fast-forward) |
 | M3 to M6 | not started |
 
 - **Deployed:** the M2 build on Docker Compose (redis, worker, gateway, Prometheus, Jaeger; benchmarks, ADR-0010). The k3d cluster `inferedge` is stopped to save memory (`k3d cluster start inferedge`); when running, Argo CD keeps it on `charts/inferedge` + `values-k3d.yaml` from `main`, with KEDA and the Argo Rollouts canary.

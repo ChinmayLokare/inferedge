@@ -14,7 +14,7 @@ CLUSTER := inferedge
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev model parity proto up down images cluster deploy keda argo lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -74,6 +74,17 @@ argo: ## Install Argo Rollouts and Argo CD (core mode, pinned) on k3d, then the 
 	kubectl apply --server-side -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/core-install.yaml
 	kubectl rollout status -n argocd statefulset/argocd-application-controller --timeout=300s
 	kubectl apply -f deploy/argo/project.yaml -f deploy/argo/inferedge-app.yaml
+
+K6_IMAGE := grafana/k6:2.4.0
+SMOKE_URL ?= http://localhost:$${GATEWAY_PORT:-8080}
+smoke: ## k6 smoke load test against the running Compose stack (thresholds: p95 < 200 ms, < 1% failed)
+	docker run --rm -i --network host -e BASE_URL="$(SMOKE_URL)" $(K6_IMAGE) run - < bench/k6/smoke.js
+
+model-embed: ## Export only the ONNX models the worker image needs (MiniLM, reranker) with their parity gates (CI)
+	$(PY) model/export_onnx.py
+	$(PY) model/verify_parity.py
+	$(PY) model/export_reranker.py
+	$(PY) model/verify_reranker_parity.py
 
 lint: ## Lint and format-check Go and Python
 	cd gateway && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }

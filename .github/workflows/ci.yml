@@ -58,3 +58,42 @@ jobs:
         run: .venv/bin/python -m pytest
       - name: SLO rules (promtool)
         run: make test-rules
+
+  # k6 smoke load test against the Compose stack (M2 step 11). The model files
+  # aren't in the repo, so the job exports them first; the export runs the
+  # parity gates (design.md 7.9). k6 exits non-zero when a threshold breaks.
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: make dev
+      - name: Cache Hugging Face downloads (pinned revisions in models/registry.yaml)
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('models/registry.yaml') }}
+      - name: Export models with parity gates
+        run: make model-embed
+      - name: Start redis, worker and gateway
+        env:
+          OTEL_EXPORTER_OTLP_ENDPOINT: ""   # no Jaeger in CI
+        run: docker compose up -d --build redis worker gateway
+      - name: Wait for an embedding
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf -X POST http://localhost:8080/v1/embed -d '{"texts":["Pump pressure dropped below threshold"]}' >/dev/null; then
+              echo "ready after $((i * 5)) s"; exit 0
+            fi
+            sleep 5
+          done
+          docker compose logs; exit 1
+      - name: k6 smoke test
+        run: make smoke
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 200

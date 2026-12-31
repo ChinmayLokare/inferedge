@@ -47,7 +47,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - **Python:** 3.12 with `uv`. Ruff (lint and format) and Pyright (basic), configured in [pyproject.toml](pyproject.toml); tests use pytest.
   - The worker keeps `requirements.txt` until M1 moves it to uv.
   - New packages (`autopilot/`, `mcp/`) get their own `pyproject.toml`.
-- **CI:** [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the same checks as `make check`.
+- **CI:** [.github/workflows/ci.yml](.github/workflows/ci.yml) runs the same checks as `make check`, plus a k6 smoke test against Compose (`smoke` job: exports the models with parity gates, then `make smoke`).
 
 **Process**
 - Pin fast-changing libraries exactly: LangGraph, LangChain, the MCP SDKs, ONNX Runtime, PyTorch, transformers. Pin image tags too (no `:latest`).
@@ -118,6 +118,7 @@ kubectl port-forward -n inferedge svc/prometheus 9091:9090   # needed by the ben
 make bench                     # benchmark 10/50/100 RPS on Kubernetes -> bench/reports/<date>-<commit>-r<n>/
 bash bench/ab_compose.sh old:<commit> new:<commit>  # alternating runs on compose (tag images inferedge-*:old/new first)
 make test-rules                # promtool tests for the SLO rules (needs Docker)
+make smoke SMOKE_URL=http://host.docker.internal:18080   # k6 smoke test against compose (CI runs it on :8080)
 .venv/Scripts/python prometheus/rules/gen_slo_rules.py   # after editing the SLO table: regenerate slo.yml + k8s ConfigMap
 .venv/Scripts/python bench/aggregate.py bench/reports/<run>-r1 bench/reports/<run>-r2 bench/reports/<run>-r3   # median and range over runs
 ```

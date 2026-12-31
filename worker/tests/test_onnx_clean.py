@@ -39,3 +39,29 @@ def test_cleaned_files_match_across_machines(tmp_path):
     clean_file(windows)
     clean_file(linux)
     assert windows.read_bytes() == linux.read_bytes()
+
+
+def test_attribute_order_is_normalized(tmp_path):
+    def with_order(names):
+        node = helper.make_node("Gemm", ["a", "b"], ["y"], name="gemm")
+        values = {"transA": 0, "transB": 1, "alpha": 1.0, "beta": 1.0}
+        for name in names:
+            node.attribute.append(helper.make_attribute(name, values[name]))
+        graph = helper.make_graph(
+            [node],
+            "g",
+            [
+                helper.make_tensor_value_info("a", TensorProto.FLOAT, [1, 1]),
+                helper.make_tensor_value_info("b", TensorProto.FLOAT, [1, 1]),
+            ],
+            [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 1])],
+        )
+        return helper.make_model(graph, producer_name="test")
+
+    one, two = tmp_path / "1.onnx", tmp_path / "2.onnx"
+    onnx.save(with_order(["transA", "transB", "alpha", "beta"]), str(one))
+    onnx.save(with_order(["alpha", "beta", "transA", "transB"]), str(two))
+    assert one.read_bytes() != two.read_bytes()
+    clean_file(one)
+    clean_file(two)
+    assert one.read_bytes() == two.read_bytes()

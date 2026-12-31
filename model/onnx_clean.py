@@ -1,5 +1,9 @@
 """Make an exported ONNX graph file byte-identical on every machine.
 
+Two differences were found between a Windows and a Linux export of the same
+model (CI annotations, M2 Problem 8): per-node debug metadata, and the order
+of node attributes. Both are removed or normalized here.
+
 torch.onnx.export records debug metadata on every node (for example
 `pkg.torch.onnx.stack_trace`, which holds Python source paths). Those paths
 differ between Windows and Linux, so the same export gave a different graph
@@ -22,6 +26,12 @@ def strip_node_metadata(model: onnx.ModelProto) -> int:
         for node in graph.node:
             removed += len(node.metadata_props)
             del node.metadata_props[:]
+            # Attribute order has no meaning in ONNX, but the exporter wrote
+            # Gemm, LayerNormalization and Shape attributes in a different
+            # order on Linux than on Windows. Sort them by name.
+            ordered = sorted(node.attribute, key=lambda a: a.name)
+            del node.attribute[:]
+            node.attribute.extend(ordered)
             for attr in node.attribute:
                 if attr.type == onnx.AttributeProto.GRAPH:
                     visit(attr.g)

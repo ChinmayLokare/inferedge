@@ -9,7 +9,7 @@ metadata:
   name: inferedge
   namespace: argocd
 spec:
-  project: default
+  project: inferedge
   source:
     repoURL: https://github.com/ChinmayLokare/inferedge.git
     targetRevision: m2-canary   # the step branch; main once M2 is merged

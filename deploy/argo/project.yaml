@@ -1,0 +1,16 @@
+# Argo CD project for InferEdge: only this repository, only the inferedge
+# namespace. (Core mode doesn't create the "default" project.)
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: inferedge
+  namespace: argocd
+spec:
+  description: InferEdge platform on the local k3d cluster
+  sourceRepos: [https://github.com/ChinmayLokare/inferedge.git]
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: inferedge}
+  # The chart creates no cluster-wide resources.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "*", kind: "*"}

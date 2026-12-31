@@ -73,7 +73,7 @@ argo: ## Install Argo Rollouts and Argo CD (core mode, pinned) on k3d, then the 
 	kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
 	kubectl apply --server-side -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGO_CD_VERSION)/manifests/core-install.yaml
 	kubectl rollout status -n argocd statefulset/argocd-application-controller --timeout=300s
-	kubectl apply -f deploy/argo/inferedge-app.yaml
+	kubectl apply -f deploy/argo/project.yaml -f deploy/argo/inferedge-app.yaml
 
 lint: ## Lint and format-check Go and Python
 	cd gateway && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }

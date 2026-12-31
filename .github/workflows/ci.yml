@@ -79,6 +79,11 @@ jobs:
           key: hf-${{ hashFiles('models/registry.yaml') }}
       - name: Export models with parity gates
         run: make model-embed
+      - name: Registry checksums of the exported files (annotations)
+        run: |
+          # The worker refuses files whose sha256 differs from models/registry.yaml.
+          # The LLM's GGUF isn't fetched in CI, so its line says MISSING.
+          .venv/bin/python model/registry_tool.py check | sed 's/^/::notice::/' || true
       - name: Start redis, worker and gateway
         env:
           OTEL_EXPORTER_OTLP_ENDPOINT: ""   # no Jaeger in CI
@@ -91,7 +96,11 @@ jobs:
             fi
             sleep 5
           done
-          docker compose logs; exit 1
+          # Job logs need admin rights to read; annotations don't.
+          docker compose ps -a --format '{{.Service}} {{.Status}}' | sed 's/^/::error::/'
+          docker compose logs --no-color --tail 6 worker | sed 's/^/::error::/'
+          docker compose logs --no-color --tail 2 gateway | sed 's/^/::error::/'
+          exit 1
       - name: k6 smoke test
         run: make smoke
       - name: Logs on failure

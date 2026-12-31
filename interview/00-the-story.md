@@ -44,6 +44,26 @@ The numbers are in [bench/reports/m1-gate.md](../bench/reports/m1-gate.md).
 
 ➡️ Details: [M1-fix-and-measure.md](M1-fix-and-measure.md)
 
-## Chapters 2 to 6 ⏳
+## Chapter 2: measure, then scale (M2) ✅
 
-Adaptive batching (M2), MCP servers that give agents safe tools (M3), Autopilot catching the `MAX_WAIT_MS` incident (M4), scoring it all honestly (M5), and VerifiedRAG as a real client (M6). These are written as each milestone finishes.
+M2 was supposed to be about adaptive batching. The biggest win came from somewhere else. While building a table of inference time per batch size, the numbers made no sense: a batch of 4 was faster than a batch of 3. The worker container may use 1.5 CPUs but sees 8 cores, and ONNX Runtime started **8 threads that kept getting throttled**. One setting fixed it, and one worker's measured capacity went from about **20 to 99.9 requests per second**.
+
+Then the planned feature lost its own test. The **best fixed batching wait was 0 ms**: under load, requests queue while a batch runs, so batches form on their own, and waiting only leaves the worker idle. The adaptive rule couldn't beat it. I wrote that down as a decision (ADR-0011), made "don't wait" the default and dropped the planned controller.
+
+Our sentence's path changed too:
+- **gRPC** between gateway and worker, with the deadline as the gRPC deadline. It measured the same as HTTP.
+- **More models:** a reranker for `/v1/rerank` and a small LLM (SmolLM2-360M, chosen by measurement) streaming `/v1/generate`.
+- **Kubernetes again**, on k3d in about 1.5 GB instead of 3.8 GB, with a Helm chart.
+- **Autoscaling:** KEDA adds workers when offered load rises. First the gateway, its admission math and Prometheus all had to learn that more than one worker exists.
+
+**The final comparison**, M1 and M2 alternating on the same stack: at 50 requests per second, successful requests went from **25 to 50 per second** and failures from **49.6% to 0%**, with a p95 of **49 ms**. At 100 per second, from **30.6 to 84.8**.
+
+**The incident in M2?** It now meets two gates before production. In CI, a k6 load test runs on every push, and `MAX_WAIT_MS=500` breaks all three of its thresholds. In the cluster, a worker change rolls out as a canary, and the same setting was **rolled back automatically 61 seconds** after the canary started.
+
+The numbers are in [bench/reports/m2-gate.md](../bench/reports/m2-gate.md).
+
+➡️ Details: [M2-adaptive-platform.md](M2-adaptive-platform.md)
+
+## Chapters 3 to 6 ⏳
+
+MCP servers that give agents safe tools (M3), Autopilot catching the `MAX_WAIT_MS` incident (M4), scoring it all honestly (M5), and VerifiedRAG as a real client (M6). These are written as each milestone finishes.

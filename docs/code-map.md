@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-31 (M2 step 11, branch `m2-k6-ci`).
+Last checked against the code: 2026-12-31 (M2 gate, branch `m2-gate`).
 
 ## 1. Services and their dependencies
 
@@ -134,9 +134,10 @@ classDiagram
 | [model/test_onnx.py](../model/test_onnx.py), [model/baseline_pytorch.py](../model/baseline_pytorch.py) | Manual timing scripts |
 | [bench/benchmark.py](../bench/benchmark.py) | `main()`, `preflight`, `wait_until_drained`, `run_open_loop_test`, `run_cache_test`, `set_batching` (k8s ConfigMap or compose recreate, `BENCH_PLATFORM`), `flush_redis`, `build_result`, `save_csv`, `save_summary`, `save_machine_info` (+ `host_memory`), `prepare_run_dir(label)`; `BENCH_DEPLOYED_COMMIT` |
 | [bench/ab_compose.sh](../bench/ab_compose.sh) | Alternating runs of tagged image sets on compose (ADR-0010) |
+| [model/onnx_clean.py](../model/onnx_clean.py) | Run by both export scripts: removes node debug metadata and sorts node attributes so an export has the same bytes on every machine (registry checksums hold in CI); `fingerprint(path)` hashes each part of a graph to find differences |
 | [bench/sweep.py](../bench/sweep.py) | Rate sweep: sustainable throughput for admission |
 | [bench/dilution.py](../bench/dilution.py) | Batch dilution on k3d: sets `worker.replicas` through Helm, waits until the gateway and Prometheus see every pod, records average batch, per-pod share, throughput and p95 |
-| [bench/k6/smoke.js](../bench/k6/smoke.js) | k6 smoke load test (`make smoke`, CI job `smoke`): 20 RPS for 30 s on `/v1/embed`; fails on p95 >= 200 ms, >= 1% failed, or < 99% checks |
+| [bench/k6/smoke.js](../bench/k6/smoke.js) | k6 smoke load test (`make smoke`, CI job `smoke`, after `make model-embed` exports the models with parity gates): 20 RPS for 30 s on `/v1/embed`; fails on p95 >= 200 ms, >= 1% failed, or < 99% checks |
 | [bench/canary_demo.py](../bench/canary_demo.py) | Follows one Argo Rollouts canary under steady load until it is promoted (exit 0) or rolled back (exit 2); samples the Rollout and its analysis every 5 s |
 | [bench/scale_demo.py](../bench/scale_demo.py) | KEDA demo: idle, interactive load, idle, a job burst; samples replicas every 5 s; exit 2 if replicas don't follow |
 | [bench/llm_bench.py](../bench/llm_bench.py) | Runs each LLM candidate in the pinned llama.cpp image; first token and tokens/s at 1, 4, 8 streams (unique prompts) |

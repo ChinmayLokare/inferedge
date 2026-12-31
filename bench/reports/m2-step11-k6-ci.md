@@ -29,4 +29,20 @@ Compose on the development machine (commit `cd98fad` images, k3d stopped,
 | normal settings | 38.0 ms | 0% (0 of 602) | 100% | 0 |
 | `MAX_WAIT_MS=500` (the running-example incident) | 505 ms | 26.1% (157 of 602) | 73.9% | non-zero (all three thresholds broken) |
 
-The CI run on GitHub is recorded in the M2 interview doc.
+## On GitHub
+
+The first CI runs failed before k6 started: the worker refused the freshly
+exported `minilm.onnx` because its checksum differed from the registry. The
+weights matched; the graph file didn't. Two causes, found by printing
+fingerprints as annotations (job logs need admin rights to read):
+
+1. torch.onnx.export stores debug metadata on every node, including Python
+   source paths, which differ between Windows and Linux.
+2. The exporter wrote the attributes of Gemm, LayerNormalization and Shape
+   nodes in a different order on Linux.
+
+[model/onnx_clean.py](../../model/onnx_clean.py) removes the first and sorts
+the second after every export (parity unchanged: MiniLM max difference
+0.00000016, reranker 0.0000048 with the same ranking). Since commit `edbf72a`
+the Linux export matches the registry byte for byte, the worker starts, and
+the `smoke` job passes with all three thresholds (M2 Problem 8).

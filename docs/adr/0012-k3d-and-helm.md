@@ -18,4 +18,4 @@
 
 - Measured 2026-12-30: the k3d node container used 1.51 GiB with the whole M2 stack deployed (gateway, worker with two models, Redis, Prometheus, Jaeger, llama.cpp), against about 3.8 GB for Docker Desktop's Kubernetes with the v1 stack. Free host memory still fell to about 100 MB, so heavy add-ons are installed only in the steps that need them, and the chart can switch off the LLM and Jaeger (`llm.enabled`).
 - The ingress listens on localhost:8088 (8080 is taken on this machine); requests need the `inferedge.local` host name.
-- `deploy/k8s/` is superseded and waits for removal.
+- `deploy/k8s/` was removed on 2026-12-31, after M2 was merged; the chart is the only Kubernetes deployment.

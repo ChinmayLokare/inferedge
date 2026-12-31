@@ -1,4 +1,5 @@
-# InferEdge Helm values (M2 steps 8 and 9). Replaces deploy/k8s/.
+# InferEdge Helm values (M2 steps 8 to 10). The only Kubernetes deployment;
+# the plain manifests in deploy/k8s/ were removed after M2.
 # Every setting the services read lives under `config` (one ConfigMap,
 # `inferedge-config`, loaded with envFrom by the gateway and the worker).
 

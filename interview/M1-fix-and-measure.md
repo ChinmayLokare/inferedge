@@ -157,7 +157,7 @@ sequenceDiagram
 ### Problem 1: Two size limits, and the outer one answers in HTML 🧱
 - **Symptom:** after step 1, a 1.1 MB request through `http://inferedge.local` got `413 Request Entity Too Large` as an nginx HTML page, not the gateway's JSON error.
 - **Cause:** ingress-nginx has its own default body limit of 1 MB, the same as the gateway's new `MAX_BODY_BYTES`, so nginx rejects first. Sent to the gateway directly (port-forward), the same body got `400 {"error":"request body too large"}`.
-- **Fix (step 4):** the ingress limit is now 2 MB (`nginx.ingress.kubernetes.io/proxy-body-size: "2m"` in [deploy/k8s/ingress.yaml](../deploy/k8s/ingress.yaml)), above the gateway's 1 MiB, so the gateway's limit is the real one.
+- **Fix (step 4):** the ingress limit is now 2 MB (`nginx.ingress.kubernetes.io/proxy-body-size: "2m"` in `deploy/k8s/ingress.yaml`; since M2 the ingress is Traefik, which has no body limit of its own, and the files were removed), above the gateway's 1 MiB, so the gateway's limit is the real one.
 - **Result:** a 1.1 MB body through `inferedge.local` now gets `400 {"error":{"code":"body_too_large",...}}` as JSON. A 3 MB body still gets nginx's HTML 413: some outer limit always exists, and it answers in its own format. Making nginx answer in JSON needs custom error pages, left for the M2 ingress replacement.
 
 ### Problem 2: The "no connection reuse" gap was described wrong, and fixing it fixed more than expected 🔌
@@ -309,7 +309,7 @@ sequenceDiagram
 | [worker/tracing.py](../worker/tracing.py), [worker/metrics.py](../worker/metrics.py) | Tracing and new metrics |
 | [model/export_onnx.py](../model/export_onnx.py), [model/verify_parity.py](../model/verify_parity.py) | Pinned export; parity on the worker's own code |
 | [prometheus/rules/](../prometheus/rules/) | SLO rules, their generator and promtool tests |
-| [deploy/k8s/](../deploy/k8s/) | Config for every new setting, Jaeger, Prometheus rules, ingress body size |
+| `deploy/k8s/` (removed after M2; now [charts/inferedge](../charts/inferedge/)) | Config for every new setting, Jaeger, Prometheus rules, ingress body size |
 | [docker-compose.yml](../docker-compose.yml) | Tagged images, CPU limits, Jaeger, rules |
 | [bench/](../bench/) | Compose mode, A/B script, sweep, job kill test, incident check, memory in `machine.txt` |
 | [bench/reports/](../bench/reports/) | Every run, one report per step, [m1-gate.md](../bench/reports/m1-gate.md) |

@@ -291,7 +291,7 @@ flowchart TB
 - **`make cluster` / `make deploy`:** create the cluster (API on 127.0.0.1:6550), import the `:local` images, `helm upgrade --install`.
 - **RBAC:** none yet; per-role ServiceAccounts arrive with the MCP servers in M3.
 - **Changed at runtime by:** `bench/benchmark.py` in k8s mode patches `BATCHING_ENABLED` in `inferedge-config` and restores it.
-- [deploy/k8s/](../deploy/k8s/) is superseded (see its README) and waits for removal.
+- The plain manifests in `deploy/k8s/` were removed after M2; the chart is the only Kubernetes deployment.
 
 ### Docker Compose ([docker-compose.yml](../docker-compose.yml))
 

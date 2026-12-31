@@ -10,7 +10,7 @@ import (
 )
 
 // Defaults; each can be overridden by an environment variable set in the
-// ConfigMap (deploy/k8s/configmap.yaml) or docker-compose.yml.
+// ConfigMap (charts/inferedge/values.yaml, `config`) or docker-compose.yml.
 const (
 	defaultMaxBodyBytes       = 1 << 20 // 1 MiB, design doc section 7.1
 	defaultWorkerMaxIdleConns = 256

@@ -10,7 +10,7 @@ services:
     build:
       context: .
       dockerfile: worker/Dockerfile
-    # Same limits as deploy/k8s/worker.yaml, so compose and Kubernetes
+    # Same limits as charts/inferedge/values.yaml, so compose and Kubernetes
     # benchmarks give the worker the same CPU.
     deploy:
       resources:

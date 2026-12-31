@@ -55,9 +55,9 @@ flowchart LR
 |---|---|---|
 | Gateway | The front door: checks the request, looks in the cache, limits how many requests are inside at once, asks the worker | [gateway/](../gateway/) |
 | Worker | The kitchen: turns text into 384 numbers (an *embedding*) with the MiniLM model | [worker/](../worker/) |
-| Redis | A fast shared notebook: the cache and the background job list | [deploy/k8s/redis.yaml](../deploy/k8s/redis.yaml) |
-| Prometheus | Collects counters and timings from both services | [deploy/k8s/prometheus.yaml](../deploy/k8s/prometheus.yaml) |
-| Kubernetes | Runs all of the above on the laptop (Docker Desktop) | [deploy/k8s/](../deploy/k8s/) |
+| Redis | A fast shared notebook: the cache and the background job list | `deploy/k8s/redis.yaml` (removed after M2; now [charts/inferedge](../charts/inferedge/)) |
+| Prometheus | Collects counters and timings from both services | `deploy/k8s/prometheus.yaml` (removed after M2) |
+| Kubernetes | Runs all of the above on the laptop (Docker Desktop) | `deploy/k8s/` (removed after M2; now the Helm chart [charts/inferedge](../charts/inferedge/)) |
 
 **Why two languages?** Go is good at handling many network connections cheaply. Python is where the ML libraries are.
 
@@ -250,7 +250,7 @@ Run everything with `make check`; CI runs the same checks: [.github/workflows/ci
 | [worker/tests/](../worker/tests/) | Python tests |
 | [Makefile](../Makefile), [pyproject.toml](../pyproject.toml), [.golangci.yml](../.golangci.yml), [.github/workflows/ci.yml](../.github/workflows/ci.yml) | Commands, lint config, CI |
 | [.gitattributes](../.gitattributes) | LF line endings |
-| [deploy/k8s/redis.yaml](../deploy/k8s/redis.yaml), [deploy/k8s/prometheus.yaml](../deploy/k8s/prometheus.yaml) | Pinned image tags |
+| `deploy/k8s/redis.yaml` (removed after M2; now [charts/inferedge](../charts/inferedge/)), `deploy/k8s/prometheus.yaml` (removed after M2) | Pinned image tags |
 | Go and Python source | Formatting and import sorting only, plus one checked `Close()` error |
 
 ## 🎯 Interview questions and answers

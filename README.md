@@ -445,54 +445,16 @@ The batching metrics make it possible to correlate HTTP performance with actual 
 
 # Kubernetes Deployment
 
-InferEdge is containerized and deployed on Kubernetes.
+InferEdge deploys to Kubernetes with one Helm chart, [charts/inferedge](charts/inferedge/), on a local k3d (k3s) cluster (ADR-0012). The chart holds the gateway, the worker (a Deployment, or an Argo Rollouts canary), Redis, Prometheus, Jaeger and llama.cpp; every setting lives under `config` in `values.yaml`. [values-k3d.yaml](charts/inferedge/values-k3d.yaml) is a lighter laptop profile with KEDA autoscaling and the canary on.
 
-The cluster currently contains:
+External traffic enters through Traefik (built into k3s) at `inferedge.local:8088`. The gateway reaches every worker pod over gRPC through a headless Service.
 
-```text
-gateway
-worker
-redis
-prometheus
+```bash
+make cluster    # create the k3d cluster
+make deploy     # build images, import them, helm upgrade --install
+make keda       # optional: KEDA autoscaling
+make argo       # optional: Argo CD (core) + Argo Rollouts; the cluster then follows git
 ```
-
-The gateway and worker are exposed internally using Kubernetes `ClusterIP` Services.
-
-External traffic enters through the NGINX Ingress Controller:
-
-```text
-inferedge.local
-       │
-       ▼
-NGINX Ingress
-       │
-       ▼
-Gateway Service
-       │
-       ▼
-Gateway Pod
-       │
-       ▼
-Worker Service
-       │
-       ▼
-Worker Pod
-```
-
-The worker uses Kubernetes environment configuration for:
-
-```text
-WORKER_URL
-REDIS_URL
-CACHE_ENABLED
-BATCHING_ENABLED
-MAX_BATCH_SIZE
-MAX_WAIT_MS
-INTERACTIVE_CAPACITY_RPS
-ADMISSION_LATENCY_TARGET_MS
-```
-
-Readiness and liveness probes are configured for the gateway, worker, and Redis.
 
 ---
 
@@ -734,16 +696,11 @@ inferedge/
 │   ├── benchmark.py
 │   └── reports/            # one folder per run: results, summary, machine.txt
 │
+├── charts/
+│   └── inferedge/          # Helm chart (values.yaml, values-k3d.yaml, templates/)
+│
 ├── deploy/
-│   └── k8s/
-│       ├── namespace.yml
-│       ├── configmap.yaml
-│       ├── gateway.yaml
-│       ├── worker.yaml
-│       ├── redis.yaml
-│       ├── prometheus-config.yaml
-│       ├── prometheus.yaml
-│       └── ingress.yaml
+│   └── argo/               # Argo CD project and Application
 │
 ├── prometheus/
 │   └── prometheus.yml
@@ -776,24 +733,7 @@ Redis        localhost:6379
 
 # Kubernetes
 
-InferEdge has been validated on Docker Desktop Kubernetes using a single control-plane node.
-
-Example cluster state:
-
-```text
-gateway      Running
-worker       Running
-redis        Running
-prometheus   Running
-```
-
-The application is accessible through:
-
-```text
-http://inferedge.local
-```
-
-when the local hosts entry and NGINX Ingress Controller are configured.
+See [Kubernetes Deployment](#kubernetes-deployment) above. Requests go to `http://inferedge.local:8088` (Traefik routes by host name).
 
 ---
 

@@ -277,7 +277,7 @@ A model registry file (`models/registry.yaml`) lists each model with its:
 | A cross-encoder reranker     | rerank   | ONNX Runtime     |
 | A small quantized LLM (GGUF) | generate | llama.cpp server |
 
-**Built in M2 step 7:** the LLM `smollm2-360m-instruct-q8` on llama.cpp (pinned by image digest; `deploy/k8s/llm.yaml` downloads the GGUF at the pinned revision and checks its sha256); `POST /v1/generate` streams server-sent events, with its own admission gate (4 streams) and the request deadline bounding the stream (default 30 s).
+**Built in M2 step 7:** the LLM `smollm2-360m-instruct-q8` on llama.cpp (pinned by image digest; the chart's `llm` template downloads the GGUF at the pinned revision and checks its sha256); `POST /v1/generate` streams server-sent events, with its own admission gate (4 streams) and the request deadline bounding the stream (default 30 s).
 
 **Built in M2 step 6:** the reranker `ms-marco-minilm-l6` (cross-encoder/ms-marco-MiniLM-L6-v2, Apache-2.0) through the registry with its own export and parity gate; `POST /v1/rerank` over HTTP and gRPC; each passage counts as one unit of admission. Its batch-cost curve (6.75 ms for 1 pair, about 4.6 ms per pair from 5) is flatter than MiniLM's, so it runs without cross-request batching too (ADR-0011).
 
@@ -312,7 +312,7 @@ How each model is measured:
 - Trace context passes from gateway to worker over gRPC metadata.
 - `request_id` is the trace ID.
 
-**Built in M1 step 9:** OpenTelemetry in both services, exported over OTLP/HTTP to Jaeger 2.23 all-in-one (compose and `deploy/k8s/jaeger.yaml`). Until gRPC (M2) the context travels in the W3C `traceparent` HTTP header. Tracing is on only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO` defaults to 0.1, because tracing every request cost 10 to 20% under overload (M1 Problem 18). Spans: gateway route and worker call, worker `/infer` and `embed` (batch size, queue wait, inference time).
+**Built in M1 step 9:** OpenTelemetry in both services, exported over OTLP/HTTP to Jaeger 2.23 all-in-one (compose and the chart's `jaeger` template). Until gRPC (M2) the context travels in the W3C `traceparent` HTTP header. Tracing is on only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO` defaults to 0.1, because tracing every request cost 10 to 20% under overload (M1 Problem 18). Spans: gateway route and worker call, worker `/infer` and `embed` (batch size, queue wait, inference time).
 
 New metrics (in addition to v1's):
 
@@ -502,7 +502,7 @@ The **re-check** passes when all three hold:
 
 ### 8.7 Change and approval
 
-The change step is code. It writes the fix into `deploy/helm/inferedge/values-production.yaml` on a new branch and opens a pull request. The PR includes:
+The change step is code. It writes the fix into `charts/inferedge/values-production.yaml` on a new branch and opens a pull request. The PR includes:
 
 - the incident summary and findings
 - the judge's reasons
@@ -718,11 +718,10 @@ inferedge/
     scenarios/                     # YAML scenarios
     harness/                       # runs scenarios and scores them
     baseline/                      # scripted runbook
+  charts/inferedge/                # Helm chart: the only Kubernetes deployment (ADR-0012)
   deploy/
-    k8s/                           # v1 manifests, kept until Helm replaces them
-    helm/inferedge/
     chaos/                         # Chaos Mesh manifests
-    argo/                          # Argo CD apps and rollout analysis templates
+    argo/                          # Argo CD project and Application
   tests/                           # cross-component integration tests
 ```
 

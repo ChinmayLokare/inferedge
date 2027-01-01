@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import base64
 import json
-import shutil
 import socket
 import ssl
 import subprocess
@@ -28,7 +27,8 @@ import httpx
 import pytest
 import yaml
 
-CONTEXT = "k3d-inferedge"
+from cluster_helpers import CONTEXT, cluster_ready, kubectl
+
 REPO = Path(__file__).resolve().parents[2]
 RBAC = yaml.safe_load((REPO / "charts" / "mcp" / "values.yaml").read_text(encoding="utf-8"))["rbac"]
 SERVICE_ACCOUNTS = ["prometheus-mcp", "k8s-mcp", "bench-mcp", "inferedge-mcp"]
@@ -103,27 +103,7 @@ def expected(sa: str, ns: str, verb: str, group: str, resource: str, sub: str, n
     return False
 
 
-def _kubectl(*args: str, timeout: float = 20) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["kubectl", "--context", CONTEXT, *args], capture_output=True, text=True, timeout=timeout
-    )
-
-
-def _cluster_ready() -> str:
-    if shutil.which("kubectl") is None:
-        return "kubectl not installed"
-    try:
-        r = _kubectl("get", "serviceaccount", "k8s-mcp", "-n", "autopilot", timeout=15)
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        return f"cluster not reachable: {exc}"
-    return (
-        ""
-        if r.returncode == 0
-        else "k3d cluster or the MCP chart isn't running: " + (r.stderr.strip()[:120] or "?")
-    )
-
-
-pytestmark = pytest.mark.skipif(bool(reason := _cluster_ready()), reason=reason or "ready")
+pytestmark = pytest.mark.skipif(bool(reason := cluster_ready()), reason=reason or "ready")
 
 
 @pytest.fixture(scope="module")
@@ -222,10 +202,10 @@ def test_nothing_cluster_wide(api: httpx.Client, verb: str, resource: str) -> No
 @pytest.fixture(scope="module")
 def k8s_mcp_token() -> Iterator[tuple[str, str, str]]:
     """k8s-mcp's own short-lived ServiceAccount token, the API server URL and its CA."""
-    token = _kubectl(
+    token = kubectl(
         "create", "token", "k8s-mcp", "-n", "autopilot", "--duration", "10m"
     ).stdout.strip()
-    view = json.loads(_kubectl("config", "view", "--minify", "--raw", "-o", "json").stdout)
+    view = json.loads(kubectl("config", "view", "--minify", "--raw", "-o", "json").stdout)
     cluster = view["clusters"][0]["cluster"]
     with tempfile.NamedTemporaryFile("wb", suffix=".crt", delete=False) as f:
         f.write(base64.b64decode(cluster["certificate-authority-data"]))

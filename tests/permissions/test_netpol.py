@@ -15,13 +15,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.permissions.test_rbac import CONTEXT, _cluster_ready
+from cluster_helpers import CONTEXT, cluster_ready
 
 REPO = Path(__file__).resolve().parents[2]
 CURL_IMAGE = "curlimages/curl:8.24.0"
 BLOCKED = "blocked"
 
-pytestmark = pytest.mark.skipif(bool(reason := _cluster_ready()), reason=reason or "ready")
+pytestmark = pytest.mark.skipif(bool(reason := cluster_ready()), reason=reason or "ready")
 
 
 def _kubectl(*args: str, timeout: float = 90) -> subprocess.CompletedProcess[str]:

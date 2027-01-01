@@ -197,6 +197,13 @@
 - During steps 7 to 9, free host memory fell to about 200 MB with up to 31,000 pages/s. The node went `NotReady` once, and 1-second liveness probes killed staging's gateway 4 times (Redis's own `ping` timed out too).
 - Not a code bug, and not fixed in M3. Raising probe timeouts changes production behaviour, so it is left as a follow-up with its own measurement.
 
+### Problem 10: CI went red on step 8 because two folders were both called `tests` 📁
+
+- **What happened:** CI's pytest stopped with exit code 2 (a collection error) on `m3-rbac`. The new `tests/` folder and `worker/tests/` were both Python packages named `tests`, so `import tests.permissions…` found the worker's package instead.
+- **Why I missed it:** I ran the new suite alongside `mcp/python/tests`, but never the whole suite with one plain `pytest`, which is what CI runs.
+- **Fix** (in the step 9 branch): `tests/permissions` is now plain test folders, and the shared cluster helpers are in a module with a unique name, `cluster_helpers.py`. The whole suite collects 252 tests and passes.
+- **Lesson:** before pushing, run exactly what CI runs (`make check`), not a subset.
+
 ## 📝 Q&A log (added when you ask about this milestone)
 
 *(empty)*

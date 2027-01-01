@@ -547,6 +547,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 
 **Built in M3 step 5:** `bench-mcp` in [mcp/python/bench_mcp/](../mcp/python/bench_mcp/), on the Python SDK 2.4.1 (`MCPServer`). `run` returns a `run_id` at once and the run continues in the background; `result` gives per-phase and total numbers. The load target is not an argument: it is the staging gateway named in `STAGING_GATEWAY_URL`, checked at startup. The kill switch is re-read every second during a run, and stops it.
 
+**Built in M3 step 6:** `inferedge-mcp` in [mcp/python/inferedge_mcp/](../mcp/python/inferedge_mcp/), over Streamable HTTP or stdio. It calls the gateway with its own key (tenant `inferedge-mcp`), so the gateway's limits apply to it like any client; a gateway 401, 429 or 503 is audited as the refusal `gateway_refused`. `submit_job` is its only write tool. The audit log records text counts, never the texts.
+
 **Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
 
 ### 8.9 Failure handling

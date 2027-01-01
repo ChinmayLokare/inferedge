@@ -77,6 +77,18 @@
 
 ✅ **Check:** why is the target URL config and not a tool argument? *(Then no prompt, bug or injected text can point the load at production. The only way to change the target is to change the deployment, which goes through review.)*
 
+## Step 6: inferedge-mcp, the platform as tools 🟢 (branch `m3-inferedge-mcp`)
+
+🎯 **Goal:** agents and Claude Code can use InferEdge the way any client does (embed, rerank, generate, jobs), with no special rights.
+
+- **Five tools:** `embed`, `rerank`, `generate`, `submit_job` and `job_status`.
+- **No back door:** it calls the gateway with its own API key (tenant `inferedge-mcp`, 20 texts/s), so API keys, rate limits and admission apply to it. When the gateway says 401, 429 or 503, the tool answers `refused: gateway_refused` with the gateway's code, and the audit log records it as a refusal.
+- **Two transports:** Streamable HTTP in the cluster, and **stdio** for Claude Code on the laptop (`python -m inferedge_mcp --stdio`; the caller's token comes from an environment variable, because stdio has no headers).
+- **Privacy in the audit log:** it records how many texts a call had, never the texts.
+- **Checked for real over stdio:** embedding our sentence returned -0.05241; a job reached `completed`; `generate` answered a clear `502 worker_unavailable`, because Compose doesn't run the LLM.
+
+✅ **Check:** why does inferedge-mcp have its own tenant, not the benchmark's or a shared one? *(Its rate limit and its usage are then its own. A looping agent hits its own limit of 20 texts/s, not the platform's capacity or another client's budget.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝

@@ -107,6 +107,7 @@ make model                     # export MiniLM (pinned revision) + tokenizer, pa
 .venv/Scripts/python model/registry_tool.py update   # after an intended new export: bump version in models/registry.yaml first
 make api-keys                  # API keys per tenant into git-ignored secrets/ (api_keys.env holds the keys; make up/deploy run it)
 make up                        # Docker Compose stack: gateway, worker, Redis, Prometheus (needs make model)
+.venv/Scripts/python -m inferedge_mcp --stdio   # inferedge-mcp for Claude Code locally (env: INFEREDGE_GATEWAY_URL, INFEREDGE_API_KEY, MCP_STDIO_TOKEN, PERMISSIONS_FILE, TOKENS_FILE, AUDIT_LOG, KILL_SWITCH=on)
 make down                      # stop the Compose stack
 make cluster                   # create the local k3d cluster (stop the compose stack first; Traefik on localhost:8088)
 make deploy                    # build images, import into k3d, helm upgrade --install charts/inferedge (k3d-inferedge only)

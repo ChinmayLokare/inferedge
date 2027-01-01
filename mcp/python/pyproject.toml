@@ -19,4 +19,4 @@ requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["mcpguard", "mcpserve", "bench_mcp"]
+packages = ["mcpguard", "mcpserve", "bench_mcp", "inferedge_mcp"]

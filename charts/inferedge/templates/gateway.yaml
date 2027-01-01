@@ -31,8 +31,8 @@ spec:
             - {name: api-keys, mountPath: /run/inferedge, readOnly: true}
             - {name: tenants, mountPath: /etc/inferedge, readOnly: true}
           {{- end }}
-          readinessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 3, periodSeconds: 5}
-          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 10, periodSeconds: 10}
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 3, periodSeconds: 5, timeoutSeconds: 3}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 5}
           resources: {{- toYaml .Values.resources.gateway | nindent 12 }}
       {{- if .Values.auth.enabled }}
       volumes:

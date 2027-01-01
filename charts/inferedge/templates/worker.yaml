@@ -53,8 +53,11 @@ spec:
             - {name: {{ $key }}, value: {{ $value | quote }}}
             {{- end }}
           {{- end }}
-          readinessProbe: {httpGet: {path: /healthz, port: 8000}, initialDelaySeconds: 10, periodSeconds: 5}
-          livenessProbe: {httpGet: {path: /healthz, port: 8000}, initialDelaySeconds: 30, periodSeconds: 10}
+          # Probes tolerate a slow node (M4 Problem 5): up to 150 s to load the
+          # model, then a kill only after ~50 s of no answer, not one slow reply.
+          startupProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 5, timeoutSeconds: 3, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 5, timeoutSeconds: 3}
+          livenessProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 10, timeoutSeconds: 5, failureThreshold: 5}
           resources: {{- toYaml .Values.resources.worker | nindent 12 }}
 ---
 apiVersion: v1

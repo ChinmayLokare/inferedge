@@ -74,7 +74,8 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 | M0 Baseline and skeleton | ✅ done 2026-12-27; merged to `main` 2026-12-29 |
 | M1 Fix and measure | ✅ done 2026-12-29; merged to `main` 2026-12-29 (fast-forward through the 11 step branches) |
 | M2 Adaptive platform | ✅ done 2026-12-31 (11 steps; step 4 dropped by measurement, ADR-0011); merged to `main` 2026-12-31 (fast-forward) |
-| M3 to M6 | not started |
+| M3 MCP servers | in progress (plan approved 2027-01-01) |
+| M4 to M6 | not started |
 
 - **Deployed:** the M2 build on Docker Compose (redis, worker, gateway, Prometheus, Jaeger; benchmarks, ADR-0010). The k3d cluster `inferedge` is stopped to save memory (`k3d cluster start inferedge`); when running, Argo CD keeps it on `charts/inferedge` + `values-k3d.yaml` from `main`, with KEDA and the Argo Rollouts canary.
 - **M1 gate:** [bench/reports/m1-gate.md](bench/reports/m1-gate.md), v1 vs final alternating on compose, 2026-12-29.
@@ -95,6 +96,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-29: trace sample ratio 0.1 (1.0 cost 10–20% under overload).
 - 2026-12-29 (M2): `ORT_INTRA_OP_THREADS=1` (8 threads in a 1.5-CPU container were throttled); capacity 99.9 RPS, admission limit 20; batching default no wait (ADR-0011); M2 step 4 (feedback controller) dropped.
 - 2026-12-31 (M2): KEDA scales workers on offered texts/s (not queue depth, which flaps); the worker canary runs through Argo CD core and Argo Rollouts with analysis on the canary pods only.
+- 2027-01-01: M3 plan approved (10 steps, design.md section 15): gateway API keys in M3, staging installed by Helm (not Argo CD), MCP audit log on a volume.
 
 ## 5. Commands
 

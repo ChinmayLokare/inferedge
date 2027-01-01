@@ -22,7 +22,9 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: gateway/go.mod
-          cache-dependency-path: gateway/go.sum
+          cache-dependency-path: |
+            gateway/go.sum
+            mcp/go/go.sum
       - name: gofmt
         working-directory: gateway
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -37,6 +39,20 @@ jobs:
         working-directory: gateway
         env:
           REDIS_URL: redis://localhost:6379
+        run: go test -race -count=1 ./...
+      # MCP permission checks (M3): same checks as the gateway module.
+      - name: gofmt (mcp/go)
+        working-directory: mcp/go
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: go vet (mcp/go)
+        working-directory: mcp/go
+        run: go vet ./...
+      - uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          version: v2.16.0
+          working-directory: mcp/go
+      - name: go test (mcp/go)
+        working-directory: mcp/go
         run: go test -race -count=1 ./...
 
   python:

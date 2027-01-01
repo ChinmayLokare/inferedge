@@ -1,0 +1,26 @@
+# Which role may call which tool on each MCP server (design.md 8.8).
+# The servers enforce this table; prompts never grant access (CLAUDE.md).
+# A role's token is checked by its SHA-256 hash, loaded from a Kubernetes
+# Secret (never from this file). Tools not listed for a role are refused.
+#
+# `writes` lists the tools that change something. They also need the kill
+# switch ConfigMap to say writes are enabled (design.md section 9).
+servers:
+  prometheus-mcp:
+    roles:
+      worker: [list_templates, query, active_alerts]
+      experiment: [list_templates, query, active_alerts]
+    writes: []
+  k8s-mcp:
+    roles:
+      worker: [get, logs, history]
+      experiment: [get, history, patch_config, scale]
+    writes: [patch_config, scale]
+  bench-mcp:
+    roles:
+      experiment: [run, result]
+    writes: [run]
+  inferedge-mcp:
+    roles:
+      client: [embed, rerank, generate, submit_job, job_status]
+    writes: [submit_job]

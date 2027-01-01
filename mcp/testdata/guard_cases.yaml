@@ -1,0 +1,27 @@
+# Shared cases for the Go and Python guards (mcp/go/guard, mcp/python/mcpguard).
+# Both test suites run every case, so the two implementations can't drift.
+# Tokens are made-up test values; their hashes are computed by the tests.
+tokens:
+  token-worker-test: worker
+  token-experiment-test: experiment
+  token-client-test: client
+cases:
+  - {name: worker reads metrics, server: prometheus-mcp, token: token-worker-test, tool: query, writes: enabled, want: allowed}
+  - {name: worker reads logs, server: k8s-mcp, token: token-worker-test, tool: logs, writes: enabled, want: allowed}
+  - {name: worker may not patch, server: k8s-mcp, token: token-worker-test, tool: patch_config, writes: enabled, want: tool_not_allowed}
+  - {name: worker may not scale, server: k8s-mcp, token: token-worker-test, tool: scale, writes: enabled, want: tool_not_allowed}
+  - {name: experiment patches staging, server: k8s-mcp, token: token-experiment-test, tool: patch_config, writes: enabled, want: allowed}
+  - {name: experiment may not read logs, server: k8s-mcp, token: token-experiment-test, tool: logs, writes: enabled, want: tool_not_allowed}
+  - {name: kill switch stops patch, server: k8s-mcp, token: token-experiment-test, tool: patch_config, writes: disabled, want: writes_disabled}
+  - {name: kill switch stops scale, server: k8s-mcp, token: token-experiment-test, tool: scale, writes: disabled, want: writes_disabled}
+  - {name: unreadable kill switch refuses writes, server: k8s-mcp, token: token-experiment-test, tool: scale, writes: error, want: kill_switch_unreadable}
+  - {name: kill switch leaves reads alone, server: k8s-mcp, token: token-experiment-test, tool: get, writes: disabled, want: allowed}
+  - {name: unreadable kill switch leaves reads alone, server: prometheus-mcp, token: token-worker-test, tool: query, writes: error, want: allowed}
+  - {name: kill switch stops bench run, server: bench-mcp, token: token-experiment-test, tool: run, writes: disabled, want: writes_disabled}
+  - {name: worker may not run bench, server: bench-mcp, token: token-worker-test, tool: run, writes: enabled, want: tool_not_allowed}
+  - {name: client embeds, server: inferedge-mcp, token: token-client-test, tool: embed, writes: disabled, want: allowed}
+  - {name: kill switch stops job submit, server: inferedge-mcp, token: token-client-test, tool: submit_job, writes: disabled, want: writes_disabled}
+  - {name: client may not use k8s, server: k8s-mcp, token: token-client-test, tool: get, writes: enabled, want: tool_not_allowed}
+  - {name: unknown token, server: k8s-mcp, token: not-a-real-token, tool: get, writes: enabled, want: unknown_token}
+  - {name: empty token, server: k8s-mcp, token: "", tool: get, writes: enabled, want: unknown_token}
+  - {name: unknown tool, server: k8s-mcp, token: token-experiment-test, tool: delete, writes: enabled, want: tool_not_allowed}

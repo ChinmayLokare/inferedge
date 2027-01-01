@@ -11,6 +11,7 @@ endif
 GOBIN := $(shell go env GOPATH)/bin
 
 CLUSTER := inferedge
+GO_MODULES := gateway mcp/go
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
@@ -87,22 +88,21 @@ model-embed: ## Export only the ONNX models the worker image needs (MiniLM, rera
 	$(PY) model/verify_reranker_parity.py
 
 lint: ## Lint and format-check Go and Python
-	cd gateway && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above need formatting"; exit 1; }
-	cd gateway && go vet ./...
-	cd gateway && golangci-lint run
+	for d in $(GO_MODULES); do (cd $$d && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "gofmt: files above in $$d need formatting"; exit 1; }) || exit 1; done
+	for d in $(GO_MODULES); do (cd $$d && go vet ./... && golangci-lint run) || exit 1; done
 	$(PY) -m ruff check .
 	$(PY) -m ruff format --check .
 
 fmt: ## Format Go and Python in place
-	cd gateway && gofmt -w .
+	for d in $(GO_MODULES); do (cd $$d && gofmt -w .); done
 	$(PY) -m ruff format .
 	$(PY) -m ruff check --fix .
 
 typecheck: ## Type check Python with Pyright (Go is checked by the compiler and go vet)
 	$(PY) -m pyright
 
-test-go: ## Go tests (Redis tests skip if Redis isn't on localhost:6379)
-	cd gateway && go test $(GO_TEST_FLAGS) ./...
+test-go: ## Go tests for the gateway and mcp/go (Redis tests skip if Redis isn't on localhost:6379)
+	for d in $(GO_MODULES); do (cd $$d && go test $(GO_TEST_FLAGS) ./...) || exit 1; done
 
 test-py: ## Python tests
 	$(PY) -m pytest

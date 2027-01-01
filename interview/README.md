@@ -22,7 +22,7 @@ Read **[00-the-story.md](00-the-story.md)** first: the whole project as one stor
 | ✅ | M0 Baseline and skeleton | Made v1 reproducible from a clean clone, measured it honestly, and added tests and CI | [M0-baseline.md](M0-baseline.md) |
 | ✅ | M1 Fix and measure | Deadlines, Little's-law admission, priority lanes, reliable jobs, tracing and SLO alerts, measured against v1 | [M1-fix-and-measure.md](M1-fix-and-measure.md) |
 | ✅ | M2 Adaptive platform | Found the real bottleneck (threads vs a CPU limit), measured that "don't wait" beats adaptive batching, and added gRPC, a reranker, a small LLM, k3d with Helm, KEDA autoscaling, canaries and a k6 gate in CI | [M2-adaptive-platform.md](M2-adaptive-platform.md) |
-| ⏳ | M3 MCP servers | Tools for agents, with permissions enforced by servers and RBAC | — |
+| ⏳ | M3 MCP servers | Tools for agents, with permissions enforced by servers and RBAC (in progress) | [M3-mcp-servers.md](M3-mcp-servers.md) |
 | ⏳ | M4 Autopilot | Multi-agent on-call: planner, workers, judge, fix in staging, PR | — |
 | ⏳ | M5 Evaluate and publish | 18 scenarios, a runbook baseline, results including failures | — |
 | ⏳ | M6 VerifiedRAG integration | VerifiedRAG as a real client | — |

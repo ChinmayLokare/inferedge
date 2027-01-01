@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2026-12-31 (M2 gate, branch `m2-gate`).
+Last checked against the code: 2027-01-01 (M3 step 1, branch `m3-guard`).
 
 ## 1. Services and their dependencies
 
@@ -21,19 +21,17 @@ flowchart LR
     wk --> onnx["minilm.onnx + tokenizer<br/>(baked into the image by make model)"]
     wk --> reg["models/registry.yaml<br/>name, version, sha256"]
 
-    subgraph planned["planned (M2 to M4)"]
-        grpc["gRPC gateway to worker"]
-        mcp["MCP servers:<br/>prometheus, k8s, bench, inferedge"]
+    subgraph planned["planned (M3 to M4)"]
+        mcp["MCP servers:<br/>prometheus, k8s, bench, inferedge<br/>(permission checks built: mcp/go/guard, mcp/python/mcpguard)"]
         ap["Autopilot (LangGraph)"]
     end
     ap -.-> mcp
     mcp -.-> prom
-    gw -.-> grpc
 ```
 
 ## 2. Modules and their public pieces
 
-There are no Go interfaces and no Python Protocols yet. Both services use package-level globals (`redisClient`, `gates` in Go; `model`, `batcher`, `job_processor` in Python).
+The gateway and worker have no Go interfaces or Python Protocols; the one interface so far is `KillSwitch` in the MCP guard (Go interface, Python Protocol). Both services use package-level globals (`redisClient`, `gates` in Go; `model`, `batcher`, `job_processor` in Python).
 
 ### gateway/ (Go, package `main`)
 
@@ -145,6 +143,19 @@ classDiagram
 | [bench/job_kill_test.py](../bench/job_kill_test.py) | Kills the compose worker mid-job and checks no job is lost |
 | [bench/slo_incident_check.py](../bench/slo_incident_check.py) | Sends traffic and waits for `InteractiveLatencyBurnRateFast` (the `MAX_WAIT_MS` incident) |
 | [bench/aggregate.py](../bench/aggregate.py) | `aggregate(run_dirs)`: median and min-to-max over repeat runs |
+
+### mcp/ (M3, in progress: permission checks only so far)
+
+The MCP servers' shared permission checks (design.md 8.8, section 9). No MCP or agent-framework imports, so they are plain code with table tests. The Go and Python versions enforce the same rules and run the same cases.
+
+| File | Entry points |
+|---|---|
+| [mcp/permissions.yaml](../mcp/permissions.yaml) | Per server: which role may call which tool, and which tools are writes |
+| [mcp/testdata/guard_cases.yaml](../mcp/testdata/guard_cases.yaml) | Shared cases (role, tool, kill switch state → allowed or refusal reason), run by both test suites |
+| [mcp/go/guard/](../mcp/go/guard/) (Go module `github.com/ChinmayLokare/inferedge/mcp`) | `LoadPolicy`/`ParsePolicy` → `Policy.Allowed`, `IsWrite`; `LoadTokens`/`ParseTokens` → `Tokens.Role` (SHA-256 lookup), `HashToken`; `KillSwitch` interface with `StaticKillSwitch` and `ConfigMapKillSwitch` (`NewInClusterKillSwitch`: reads the ConfigMap through the API on every write call); `AuditLog.Write(AuditEntry)`; `Guard.Authorize`, `Guard.Run(ctx, Call, fn)`; `Refusal` / `Refuse(reason, detail)` |
+| [mcp/python/mcpguard/](../mcp/python/mcpguard/) (project [mcp/python/pyproject.toml](../mcp/python/pyproject.toml)) | The same in Python: `load_policy`, `parse_tokens`, `hash_token`, `StaticKillSwitch`, `ConfigMapKillSwitch.in_cluster`, `open_audit_log`, `Guard.authorize`, `await Guard.run(Call, fn)`, `Refusal` |
+
+**Rules the guard enforces, in order:** unknown or empty token → `unknown_token`; tool not granted to the role → `tool_not_allowed`; for write tools, a kill switch that can't be read → `kill_switch_unreadable`, and one not set to exactly `"true"` → `writes_disabled`. An allowed call writes an `allowed` audit line **before** the tool runs (if that write fails, the tool doesn't run) and a `done` line after; a server's own argument checks raise `Refusal`, audited as `refused`. Tokens never appear in the log; arguments are cut to 2 KB.
 
 ## 3. User-facing flows
 

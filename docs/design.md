@@ -553,6 +553,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 
 **Built in M3 step 8:** the RBAC in [charts/mcp/templates/rbac.yaml](../charts/mcp/templates/rbac.yaml), as described below plus: the servers with write tools may `get` only the `mcp-kill-switch` ConfigMap in `autopilot`; k8s-mcp may also patch the staging **gateway** Deployment (restart after `ADMISSION_LIMIT`) and read Rollouts; nothing is cluster-wide. [tests/permissions/test_rbac.py](../tests/permissions/test_rbac.py) checks 3,168 SubjectAccessReviews against the allow list and sends real requests with k8s-mcp's own token, all `dryRun=All`.
 
+**Built in M3 step 9:** NetworkPolicies in both charts. As in 7.11: only the gateway (and Prometheus, to scrape) reaches workers, and only `autopilot` reaches the MCP servers. Also: Redis accepts only the gateway, the workers and KEDA, and each MCP server may connect only to what it calls (bench-mcp only to staging's gateway). Production's namespace gets the chart's policies when M3 is merged and Argo CD syncs `main`; they were tested on staging, which uses the same templates. k3s enforces them with its built-in controller; a new pod's first connections can be dropped for a moment (M3 Problem 9).
+
 **Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
 
 ### 8.9 Failure handling

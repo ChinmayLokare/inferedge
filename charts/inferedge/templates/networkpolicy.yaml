@@ -1,0 +1,34 @@
+{{- if .Values.networkPolicy.enabled }}
+# Only the gateway reaches the workers (design.md 7.11); Prometheus may scrape.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: worker-ingress
+spec:
+  podSelector: {matchLabels: {app: worker}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: gateway}}
+      ports: [{port: 8000, protocol: TCP}, {port: 50051, protocol: TCP}]
+    - from:
+        - podSelector: {matchLabels: {app: prometheus}}
+      ports: [{port: 8000, protocol: TCP}]
+---
+# Redis: the gateway, the workers, and KEDA's redis-streams trigger.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-ingress
+spec:
+  podSelector: {matchLabels: {app: redis}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: gateway}}
+        - podSelector: {matchLabels: {app: worker}}
+        {{- if .Values.keda.enabled }}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: keda}}
+        {{- end }}
+      ports: [{port: 6379, protocol: TCP}]
+{{- end }}

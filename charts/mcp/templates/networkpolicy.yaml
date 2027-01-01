@@ -1,0 +1,76 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+# Only the autopilot namespace reaches the MCP servers (design.md 7.11).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-ingress-from-autopilot
+spec:
+  podSelector:
+    matchLabels: {part-of: inferedge-mcp}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Release.Namespace }}}
+---
+# prometheus-mcp talks only to Prometheus.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-mcp-egress
+spec:
+  podSelector: {matchLabels: {app: prometheus-mcp}}
+  policyTypes: [Egress]
+  egress:
+{{- include "mcp.egress.dns" . }}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: inferedge}}
+          podSelector: {matchLabels: {app: prometheus}}
+      ports: [{port: 9090, protocol: TCP}]
+---
+# k8s-mcp talks only to the Kubernetes API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: k8s-mcp-egress
+spec:
+  podSelector: {matchLabels: {app: k8s-mcp}}
+  policyTypes: [Egress]
+  egress:
+{{- include "mcp.egress.dns" . }}
+{{- include "mcp.egress.apiserver" $np }}
+---
+# bench-mcp sends load only to staging's gateway: even a wrong
+# STAGING_GATEWAY_URL can't load production.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bench-mcp-egress
+spec:
+  podSelector: {matchLabels: {app: bench-mcp}}
+  policyTypes: [Egress]
+  egress:
+{{- include "mcp.egress.dns" . }}
+{{- include "mcp.egress.apiserver" $np }}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: inferedge-staging}}
+          podSelector: {matchLabels: {app: gateway}}
+      ports: [{port: 8080, protocol: TCP}]
+---
+# inferedge-mcp is a client of production's gateway, and nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inferedge-mcp-egress
+spec:
+  podSelector: {matchLabels: {app: inferedge-mcp}}
+  policyTypes: [Egress]
+  egress:
+{{- include "mcp.egress.dns" . }}
+{{- include "mcp.egress.apiserver" $np }}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: inferedge}}
+          podSelector: {matchLabels: {app: gateway}}
+      ports: [{port: 8080, protocol: TCP}]
+{{- end }}

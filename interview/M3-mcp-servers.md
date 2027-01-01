@@ -120,6 +120,18 @@
 
 ✅ **Check:** why run the real requests as `dryRun=All`? *(A dry run is authorized exactly like a real write but changes nothing. If RBAC were wrong, the test would report it without doing the damage it checks for.)*
 
+## Step 9: NetworkPolicies, who may talk to whom 🟠 (branch `m3-netpol`)
+
+🎯 **Goal:** network paths match the design. Only the gateway reaches the workers, only the `autopilot` namespace reaches the MCP servers, and each server reaches only what it calls.
+
+- **Ingress rules:** workers accept only the gateway (and Prometheus, to scrape); Redis accepts only the gateway, the workers and KEDA; the MCP servers accept only pods in `autopilot`.
+- **Egress rules per server:** prometheus-mcp → Prometheus; k8s-mcp → the Kubernetes API; inferedge-mcp → production's gateway; **bench-mcp → staging's gateway only**. Even a wrong target URL in bench-mcp's config can't send load to production. All of them may reach DNS, and the API server for the kill switch.
+- **Enforced, not just written:** k3s's built-in controller enforces them. Before applying them, 9 of the 15 network tests failed (every path was open); after, all 15 passed.
+- **The servers still work:** one real tool call per server, through MCP, succeeded behind the policies.
+- **Production gets them at merge:** production follows `main` through Argo CD, so it picks up the chart's policies when M3 is merged. Staging runs the same templates and is where they were tested.
+
+✅ **Check:** the test probes wait 3 s before connecting. Why doesn't that weaken the "blocked" checks? *(Waiting only helps an allowed connection get through. A blocked path stays blocked however long you wait, and the same tests failed before the policies existed.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝
@@ -172,6 +184,18 @@
 - **Why it matters:** the Makefile's help text said "undo with make mcp-deploy". An operator following it would think writes were back on while they were still off, or, the dangerous way round, assume a deploy resets a kill.
 - **Fix:** an explicit `make mcp-unkill`, and corrected help text, chart comment and CLAUDE.md.
 - **Lesson:** a change made outside Helm isn't undone by Helm. Test the way back, not only the emergency itself.
+
+### Problem 9: allowed connections dropped for a new pod's first seconds ⏱️
+
+- **What happened:** with the policies on, two "allowed" checks failed: fresh pods in `autopilot` couldn't reach k8s-mcp or inferedge-mcp. Another fresh `autopilot` pod, which slept 2 s before connecting, got through.
+- **Why:** k3s's policy controller adds a new pod's address to the allowed sources a moment after the pod starts; packets before that are dropped.
+- **Fix:** the probes wait 3 s; the blocked cases still fail without the policies and pass with them.
+- **For M4:** a brand-new Autopilot pod's first MCP call can fail in this way. The design's retry policy (3 attempts with backoff, 8.9) covers it; it must not be dropped.
+
+### Observation: the laptop starved the whole node 🐢
+
+- During steps 7 to 9, free host memory fell to about 200 MB with up to 31,000 pages/s. The node went `NotReady` once, and 1-second liveness probes killed staging's gateway 4 times (Redis's own `ping` timed out too).
+- Not a code bug, and not fixed in M3. Raising probe timeouts changes production behaviour, so it is left as a follow-up with its own measurement.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

@@ -75,6 +75,12 @@ auth:
 tracing:
   enabled: true
 
+# NetworkPolicies (design.md 7.11, M3 step 9): only the gateway (and
+# Prometheus, to scrape) reaches the workers; only the gateway, the workers
+# and KEDA (job-stream lag) reach Redis.
+networkPolicy:
+  enabled: true
+
 # Prometheus with the SLO rules. Staging turns it off: bench-mcp measures
 # staging from the client side (M3 step 7).
 prometheus:

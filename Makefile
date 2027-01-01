@@ -15,7 +15,7 @@ GO_MODULES := gateway mcp/go
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev api-keys mcp-tokens staging mcp-images mcp-deploy mcp-kill mcp-unkill model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev api-keys mcp-tokens staging mcp-images mcp-deploy mcp-kill mcp-unkill test-permissions model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -162,6 +162,17 @@ test-rules: ## promtool tests for the SLO rules (needs Docker)
 	docker run --rm -v "$(CURDIR)/prometheus/rules:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules slo_test.yml
 
 test: test-go test-py ## All tests
+
+# The M3 gate (design.md 15): every write outside staging is refused by the
+# MCP servers and by Kubernetes RBAC. Server level: the guard's shared cases
+# (Go and Python), k8s-mcp's namespace and range tests, the RBAC-vs-limits
+# check. Cluster level (REQUIRE_CLUSTER=1: a missing cluster fails instead of
+# skipping): the RBAC matrix and real dry-run requests, the NetworkPolicies,
+# and the deployed servers end to end (including the kill switch).
+test-permissions: ## M3 gate: writes outside staging refused by the servers and by RBAC (needs k3d, make staging and make mcp-deploy)
+	cd mcp/go && go test -count=1 -v -run 'TestSharedCases|TestNoWriteOutsideStaging|TestPatchConfig|TestScaleRange|TestRBACForbiddenIsARefusal|TestRBACMatchesLimits|TestOverMCP|TestParseLimitsGuardsTheBoundary' ./guard/ ./k8s-mcp/ | grep -E '^(--- |ok|FAIL|PASS)'
+	$(PY) -m pytest -q mcp/python/tests/test_guard.py
+	REQUIRE_CLUSTER=1 $(PY) -m pytest -q -s tests/permissions
 
 check: lint typecheck test ## Everything CI runs
 

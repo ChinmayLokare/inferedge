@@ -1,8 +1,26 @@
-# M3: MCP servers (in progress)
+# M3: MCP servers
 
-> **One sentence (draft):** agents get tools through four MCP servers, and what each caller may do is enforced twice, by the servers' own checks and by Kubernetes RBAC, never by a prompt.
+> **One sentence:** agents get tools through four MCP servers (metrics, Kubernetes, load runs and the platform's own API), and what a caller may do is enforced twice: by the servers' own checks and by Kubernetes RBAC, never by a prompt. Tests on the live cluster show every write outside staging is refused at both levels.
 
-**Status:** ⏳ In progress (plan approved 2027-01-01, 10 steps, branches `m3-guard` to `m3-gate`). This doc is completed at the M3 gate; until then it logs problems as they happen.
+**Status:** ✅ Done 2027-01-01 (10 steps, branches `m3-guard` to `m3-gate`; gate report [bench/reports/m3-gate.md](../bench/reports/m3-gate.md)). Not merged yet.
+**Reading time:** about 30 minutes. Every level ends with a ✅ check.
+
+## 🧭 Levels
+
+| Level | Idea | Difficulty |
+|---|---|---|
+| Step 1 | One permission check, in Go and Python | 🟢 |
+| Step 2 | API keys and rate limits in the gateway | 🟡 |
+| Step 3 | prometheus-mcp: metrics as summaries | 🟡 |
+| Step 4 | k8s-mcp: the only server that changes things | 🟠 |
+| Step 5 | bench-mcp: load on demand, staging only | 🟡 |
+| Step 6 | inferedge-mcp: the platform as tools | 🟢 |
+| Step 7 | Staging and the servers on the cluster | 🟠 |
+| Step 8 | RBAC: the second lock | 🔴 |
+| Step 9 | NetworkPolicies: who may talk to whom | 🟠 |
+| Step 10 | The gate, in one command | 🔴 |
+| ⭐ | Problems we hit and how we fixed them | 🔴 |
+| — | Interview questions and answers | 🎯 |
 
 ## The running example 🏃
 
@@ -132,6 +150,20 @@
 
 ✅ **Check:** the test probes wait 3 s before connecting. Why doesn't that weaken the "blocked" checks? *(Waiting only helps an allowed connection get through. A blocked path stays blocked however long you wait, and the same tests failed before the policies existed.)*
 
+## Step 10: the gate, in one command 🔴 (branch `m3-gate`)
+
+🎯 **Goal:** prove the milestone's promise, "every write outside staging is refused at both the server and RBAC level", with one command anyone can rerun.
+
+- **`make test-permissions`** runs three layers:
+  1. the server-level tests (no cluster needed, also in CI);
+  2. the cluster suites: RBAC matrix, real dry-run requests, network paths;
+  3. a new end-to-end test through the deployed servers.
+- **A skip isn't a pass:** under this command a missing cluster fails instead of skipping.
+- **End to end:** k8s-mcp refused production writes (`namespace_not_allowed`) and allowed the same in staging, with each decision in its audit log under the test's incident ID. With the kill switch off, every write tool on all three servers answered `writes_disabled` while reads worked; the test always switches writes back on.
+- **Result:** passed. 3,168 access reviews matched the allow list, all 15 network paths behaved, and every refusal happened where it should ([bench/reports/m3-gate.md](../bench/reports/m3-gate.md)).
+
+✅ **Check:** name the two levels that refuse the running example's production change, and what each one checks. *(The server: k8s-mcp refuses any write whose namespace isn't `inferedge-staging`. RBAC: k8s-mcp's ServiceAccount has no `patch` on anything in `inferedge`, so Kubernetes answers 403 even if the server had a bug.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝
@@ -203,6 +235,50 @@
 - **Why I missed it:** I ran the new suite alongside `mcp/python/tests`, but never the whole suite with one plain `pytest`, which is what CI runs.
 - **Fix** (in the step 9 branch): `tests/permissions` is now plain test folders, and the shared cluster helpers are in a module with a unique name, `cluster_helpers.py`. The whole suite collects 252 tests and passes.
 - **Lesson:** before pushing, run exactly what CI runs (`make check`), not a subset.
+
+## 🗂️ Every file this milestone added or changed
+
+| File | What it is |
+|---|---|
+| [mcp/permissions.yaml](../mcp/permissions.yaml), [mcp/testdata/guard_cases.yaml](../mcp/testdata/guard_cases.yaml) | Which role may call which tool; the cases both guards must pass |
+| [mcp/go/guard/](../mcp/go/guard/), [mcp/python/mcpguard/](../mcp/python/mcpguard/) | The permission checks: tokens by hash, role table, kill switch, audit log |
+| [mcp/go/mcpserve/](../mcp/go/mcpserve/), [mcp/python/mcpserve/](../mcp/python/mcpserve/) | Glue to the official MCP SDKs: headers to guard, 401 before MCP, refusals as tool errors |
+| [mcp/go/prometheus-mcp/](../mcp/go/prometheus-mcp/) | Metrics server: 17 templates, summaries with change points |
+| [mcp/go/k8s-mcp/](../mcp/go/k8s-mcp/) | Kubernetes server: reads in two namespaces, writes only in staging ([limits.yaml](../mcp/go/k8s-mcp/limits.yaml)) |
+| [mcp/python/bench_mcp/](../mcp/python/bench_mcp/) | Load runs against staging's gateway |
+| [mcp/python/inferedge_mcp/](../mcp/python/inferedge_mcp/) | The platform's API as tools (HTTP or stdio) |
+| [mcp/go/Dockerfile](../mcp/go/Dockerfile), [mcp/python/Dockerfile](../mcp/python/Dockerfile) | Server images, non-root |
+| [gateway/auth.go](../gateway/auth.go), [gateway/ratelimit.go](../gateway/ratelimit.go) | API keys and per-tenant rate limits |
+| [charts/inferedge/files/tenants.yaml](../charts/inferedge/files/tenants.yaml), [scripts/api_keys.py](../scripts/api_keys.py), [scripts/mcp_tokens.py](../scripts/mcp_tokens.py) | Tenant limits; key and token generation into git-ignored `secrets/` |
+| [charts/inferedge/values-staging.yaml](../charts/inferedge/values-staging.yaml), [networkpolicy.yaml](../charts/inferedge/templates/networkpolicy.yaml) | Staging profile; worker and Redis policies |
+| [charts/mcp/](../charts/mcp/) | The MCP servers' chart: servers, RBAC, NetworkPolicies, kill switch |
+| [tests/permissions/](../tests/permissions/) | The cluster half of the gate (RBAC, network, end to end) |
+| [gateway/metrics.go](../gateway/metrics.go), [worker/metrics.py](../worker/metrics.py) | Incident counters start at 0 (Problem 6) |
+| [docs/adr/0013-mcp-permission-design.md](../docs/adr/0013-mcp-permission-design.md) | Why the checks are built this way |
+| [bench/reports/m3-step2-api-keys.md](../bench/reports/m3-step2-api-keys.md), [bench/reports/m3-gate.md](../bench/reports/m3-gate.md) | The API-key benchmark and the gate report |
+
+## 🎯 Interview questions and answers
+
+**Q: Why enforce permissions in the MCP servers and in RBAC, not in the agent's prompt?**
+A prompt is text the model may ignore or be talked out of, for example by text injected into a log. The servers check every call in code, and RBAC is checked by the Kubernetes API server, which a server bug can't bypass. The M3 gate tests both: the server refuses a production write, and even with the server's own token, Kubernetes answers 403.
+
+**Q: What stops an agent from changing production?**
+Three things, each tested. k8s-mcp refuses any write whose namespace isn't staging. Its ServiceAccount has no write rights outside staging (3,168 access reviews checked). And real production changes go only through a reviewed pull request, Argo CD and a canary (M2).
+
+**Q: How do you handle untrusted text from logs and metrics?**
+Log lines come back inside `<untrusted_log>` tags, and a line that tries to close the tag early is escaped. Label values are cut to 128 characters, and every result carries a note that they are data, never instructions. M4's judge gets structured findings, not raw logs.
+
+**Q: What does the kill switch do, and why does it fail closed?**
+It's a ConfigMap every write tool reads through the API on each call. Anything but `"true"`, including an error reading it, means no writes. If a failure could turn writes on, the brake would fail exactly when it's needed. On the cluster, flipping it made every write tool refuse at once, while reads kept working.
+
+**Q: Why summaries instead of raw metric samples?**
+Raw samples cost thousands of tokens and ask the model to do arithmetic. prometheus-mcp returns min, max, mean, first, last and change points ("queue wait jumped from 0.02 s to 0.5 s at 12:01:30"), computed exactly in code.
+
+**Q: What did adding API keys cost?**
+Nothing measurable. Before-and-after runs overlapped in every row ([m3-step2-api-keys.md](../bench/reports/m3-step2-api-keys.md)); the check is a hash lookup in memory plus one Redis script call.
+
+**Q: Tell me about a bug you found while building this.**
+Problem 6: Prometheus showed 0 deadline drops while the gateway's own counter said 16. A series born at its first value is invisible to `rate()` and `increase()`. I found it with a real bench-mcp run, not with the fakes, and fixed it by creating the known label combinations at 0 at startup.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

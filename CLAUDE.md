@@ -74,12 +74,13 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 | M0 Baseline and skeleton | ✅ done 2026-12-27; merged to `main` 2026-12-29 |
 | M1 Fix and measure | ✅ done 2026-12-29; merged to `main` 2026-12-29 (fast-forward through the 11 step branches) |
 | M2 Adaptive platform | ✅ done 2026-12-31 (11 steps; step 4 dropped by measurement, ADR-0011); merged to `main` 2026-12-31 (fast-forward) |
-| M3 MCP servers | in progress (plan approved 2027-01-01) |
+| M3 MCP servers | ✅ done 2027-01-01 (10 steps, branches `m3-guard` to `m3-gate`); not merged yet |
 | M4 to M6 | not started |
 
-- **Deployed:** the M2 build on Docker Compose (redis, worker, gateway, Prometheus, Jaeger; benchmarks, ADR-0010). The k3d cluster `inferedge` is stopped to save memory (`k3d cluster start inferedge`); when running, Argo CD keeps it on `charts/inferedge` + `values-k3d.yaml` from `main`, with KEDA and the Argo Rollouts canary.
+- **Deployed:** the k3d cluster `inferedge` is running (Compose stack stopped to save memory): production on Argo CD from `main` (M2 chart and `:local` images), staging from `make staging` (M3 chart, `:staging` images), and the four MCP servers in `autopilot` from `make mcp-deploy` with RBAC and NetworkPolicies. Stop it with `k3d cluster stop inferedge`; `docker compose up -d` brings Compose back for benchmarks.
 - **M1 gate:** [bench/reports/m1-gate.md](bench/reports/m1-gate.md), v1 vs final alternating on compose, 2026-12-29.
 - **M2 gate:** [bench/reports/m2-gate.md](bench/reports/m2-gate.md), M1 vs M2 alternating on compose, 2026-12-31.
+- **M3 gate:** [bench/reports/m3-gate.md](bench/reports/m3-gate.md), `make test-permissions` on k3d, 2027-01-01: every write outside staging refused by the servers and by RBAC.
 - **v1 baseline:** [bench/reports/baseline-v1.md](bench/reports/baseline-v1.md), 3 runs on 2026-12-27.
 
 **Decisions**
@@ -126,6 +127,7 @@ kubectl port-forward -n inferedge svc/prometheus 9091:9090   # needed by the ben
 make bench                     # benchmark 10/50/100 RPS on Kubernetes -> bench/reports/<date>-<commit>-r<n>/
 bash bench/ab_compose.sh old:<commit> new:<commit>  # alternating runs on compose (tag images inferedge-*:old/new first)
 make test-rules                # promtool tests for the SLO rules (needs Docker)
+make test-permissions          # M3 gate: writes outside staging refused by servers and RBAC (needs k3d + make staging + make mcp-deploy)
 make smoke SMOKE_URL=http://host.docker.internal:18080   # k6 smoke test against compose (CI runs it on :8080)
 .venv/Scripts/python prometheus/rules/gen_slo_rules.py   # after editing the SLO table: regenerate slo.yml + k8s ConfigMap
 .venv/Scripts/python bench/aggregate.py bench/reports/<run>-r1 bench/reports/<run>-r2 bench/reports/<run>-r3   # median and range over runs

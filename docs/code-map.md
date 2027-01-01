@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2027-01-01 (M3 step 9, branch `m3-netpol`).
+Last checked against the code: 2027-01-01 (M3 gate, branch `m3-gate`).
 
 ## 1. Services and their dependencies
 
@@ -21,12 +21,20 @@ flowchart LR
     wk --> onnx["minilm.onnx + tokenizer<br/>(baked into the image by make model)"]
     wk --> reg["models/registry.yaml<br/>name, version, sha256"]
 
-    subgraph planned["planned (M3 to M4)"]
-        mcp["MCP servers:<br/>prometheus, k8s, bench, inferedge<br/>(permission checks built: mcp/go/guard, mcp/python/mcpguard)"]
+    subgraph autopilot["namespace autopilot (M3; k3d)"]
+        pm["prometheus-mcp :8090"]
+        km["k8s-mcp :8091"]
+        bm["bench-mcp :8092"]
+        im["inferedge-mcp :8093"]
+    end
+    pm -->|"templated PromQL"| prom
+    km -->|"Kubernetes API: read inferedge + staging,<br/>write staging only (RBAC)"| k8s["API server"]
+    bm -->|"load (bench tenant key)"| sgw["staging gateway<br/>(inferedge-staging)"]
+    im -->|"HTTP (inferedge-mcp tenant key)"| gw
+    subgraph planned["planned (M4)"]
         ap["Autopilot (LangGraph)"]
     end
-    ap -.-> mcp
-    mcp -.-> prom
+    ap -.->|"role tokens"| autopilot
 ```
 
 ## 2. Modules and their public pieces
@@ -146,7 +154,7 @@ classDiagram
 | [bench/slo_incident_check.py](../bench/slo_incident_check.py) | Sends traffic and waits for `InteractiveLatencyBurnRateFast` (the `MAX_WAIT_MS` incident) |
 | [bench/aggregate.py](../bench/aggregate.py) | `aggregate(run_dirs)`: median and min-to-max over repeat runs |
 
-### mcp/ (M3, in progress)
+### mcp/ (M3)
 
 The MCP servers' shared permission checks (design.md 8.8, section 9). No MCP or agent-framework imports, so they are plain code with table tests. The Go and Python versions enforce the same rules and run the same cases.
 
@@ -311,7 +319,7 @@ flowchart TB
 
 - **Templates:** `networkpolicy` (`networkPolicy.enabled`: worker ingress only from `app=gateway` on 8000/50051 and from `app=prometheus` on 8000; Redis ingress from the gateway, the workers and, with KEDA, namespace `keda`), `configmap`, `gateway` (with `auth.enabled`: mounts Secret `gateway-api-keys` (key hashes, made by `make deploy` from `secrets/api_keys.yaml`, never in the chart) and ConfigMap `gateway-tenants` (`files/tenants.yaml`); off sets `AUTH_DISABLED=true`), `worker` (a Deployment, or an Argo Rollouts `Rollout` with `rollouts.enabled`: canary steps from `rollouts.steps`, background analysis `worker-canary`; `worker.env` overrides the ConfigMap per pod template; Service `worker` and headless `worker-headless`; `worker.replicas` unless KEDA owns the count), `analysis` (`AnalysisTemplate worker-canary`: canary traffic >= 1/s, deadline-drop ratio <= 5%, p95 queue wait <= 100 ms, on the canary's `rollouts_pod_template_hash`), `redis`, `prometheus` (config in `_prometheus_config.tpl`; workers found through Kubernetes pod discovery with a read-only Role, labels `pod` and `rollouts_pod_template_hash`; restarts when config or rules change; rules from `files/slo.yml`), `jaeger` (`tracing.enabled`; off also blanks `OTEL_EXPORTER_OTLP_ENDPOINT`), `llm` (`llm.enabled`), `keda` (`keda.enabled`: ScaledObject on the Deployment or the Rollout, 1 to 4 workers on offered interactive texts/s per worker and redis-streams `lagCount` on `jobs:stream`; needs `make keda`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
 - **Profiles:** [values-k3d.yaml](../charts/inferedge/values-k3d.yaml) is the laptop profile Argo CD uses (no llama.cpp, Jaeger or reranker; KEDA and Rollouts on). [values-staging.yaml](../charts/inferedge/values-staging.yaml) is staging (`make staging`, Helm release `inferedge-staging` in namespace `inferedge-staging`, **not** Argo CD): images tagged `:staging` so production's `:local` images are never replaced, one worker, no LLM, tracing, Prometheus (`prometheus.enabled`), KEDA, canary or ingress.
-- **MCP chart [charts/mcp](../charts/mcp/)** (`make mcp-deploy`, release `mcp` in namespace `autopilot`): template `mcp.server` ([_server.tpl](../charts/mcp/templates/_server.tpl)) gives each server a ServiceAccount (token mounted only for k8s-mcp, bench-mcp and inferedge-mcp, which read the kill switch), a 64 Mi `local-path` PVC `<name>-audit` for `/var/log/mcp/audit.jsonl`, a Deployment (non-root 65532, read-only root filesystem, no privilege escalation, all capabilities dropped, Recreate) and a Service (prometheus-mcp 8090, k8s-mcp 8091, bench-mcp 8092, inferedge-mcp 8093). ConfigMap `mcp-kill-switch` (`killSwitch.writesEnabled`; `make mcp-kill` sets it to "false", `make mcp-unkill` back to "true"; a Helm upgrade doesn't undo a kill). **RBAC** ([rbac.yaml](../charts/mcp/templates/rbac.yaml), values `rbac`; Roles only, nothing cluster-wide): Role `mcp-read-kill-switch` in `autopilot` (get `mcp-kill-switch` only; k8s-mcp, bench-mcp, inferedge-mcp); Role `k8s-mcp-read` in `inferedge` and `inferedge-staging` (get, list: pods, pods/log, services, configmaps, deployments, replicasets, rollouts; never secrets); Role `k8s-mcp-write` in `inferedge-staging` only (patch configmap `inferedge-config`, patch deployments `worker` and `gateway`, get and patch `deployments/scale` of `worker`). prometheus-mcp has no Kubernetes rights. **NetworkPolicies** ([networkpolicy.yaml](../charts/mcp/templates/networkpolicy.yaml), helpers in [_egress.tpl](../charts/mcp/templates/_egress.tpl), values `networkPolicy`): ingress to every MCP pod only from namespace `autopilot`; egress: prometheus-mcp → Prometheus in `inferedge` (9090), k8s-mcp → the API server, bench-mcp → staging's gateway (8080) and the API server, inferedge-mcp → production's gateway (8080) and the API server; all → DNS. The API server is allowed as any address outside the k3s pod and service ranges on 443/6443. `TestRBACMatchesLimits` (k8s-mcp) keeps these values equal to `limits.yaml`; [tests/permissions/test_rbac.py](../tests/permissions/test_rbac.py) and [test_netpol.py](../tests/permissions/test_netpol.py) check the live cluster (skip without it); shared helpers in [cluster_helpers.py](../tests/permissions/cluster_helpers.py) (not a package: `worker/tests` already is one). Secrets made by `make mcp-deploy` from `secrets/`: `mcp-tokens` (role-token hashes, `scripts/mcp_tokens.py`), `bench-mcp-key` and `inferedge-mcp-key` (tenant keys). Measured 2027-01-01: the 4 servers 125 MiB together (Go about 5 MiB each, Python about 58 MiB each); staging 151 MiB.
+- **MCP chart [charts/mcp](../charts/mcp/)** (`make mcp-deploy`, release `mcp` in namespace `autopilot`): template `mcp.server` ([_server.tpl](../charts/mcp/templates/_server.tpl)) gives each server a ServiceAccount (token mounted only for k8s-mcp, bench-mcp and inferedge-mcp, which read the kill switch), a 64 Mi `local-path` PVC `<name>-audit` for `/var/log/mcp/audit.jsonl`, a Deployment (non-root 65532, read-only root filesystem, no privilege escalation, all capabilities dropped, Recreate) and a Service (prometheus-mcp 8090, k8s-mcp 8091, bench-mcp 8092, inferedge-mcp 8093). ConfigMap `mcp-kill-switch` (`killSwitch.writesEnabled`; `make mcp-kill` sets it to "false", `make mcp-unkill` back to "true"; a Helm upgrade doesn't undo a kill). **RBAC** ([rbac.yaml](../charts/mcp/templates/rbac.yaml), values `rbac`; Roles only, nothing cluster-wide): Role `mcp-read-kill-switch` in `autopilot` (get `mcp-kill-switch` only; k8s-mcp, bench-mcp, inferedge-mcp); Role `k8s-mcp-read` in `inferedge` and `inferedge-staging` (get, list: pods, pods/log, services, configmaps, deployments, replicasets, rollouts; never secrets); Role `k8s-mcp-write` in `inferedge-staging` only (patch configmap `inferedge-config`, patch deployments `worker` and `gateway`, get and patch `deployments/scale` of `worker`). prometheus-mcp has no Kubernetes rights. **NetworkPolicies** ([networkpolicy.yaml](../charts/mcp/templates/networkpolicy.yaml), helpers in [_egress.tpl](../charts/mcp/templates/_egress.tpl), values `networkPolicy`): ingress to every MCP pod only from namespace `autopilot`; egress: prometheus-mcp → Prometheus in `inferedge` (9090), k8s-mcp → the API server, bench-mcp → staging's gateway (8080) and the API server, inferedge-mcp → production's gateway (8080) and the API server; all → DNS. The API server is allowed as any address outside the k3s pod and service ranges on 443/6443. `TestRBACMatchesLimits` (k8s-mcp) keeps these values equal to `limits.yaml`; [tests/permissions/test_rbac.py](../tests/permissions/test_rbac.py), [test_netpol.py](../tests/permissions/test_netpol.py) and [test_gate_e2e.py](../tests/permissions/test_gate_e2e.py) (the deployed servers end to end, including the kill switch) check the live cluster; `make test-permissions` runs them with `REQUIRE_CLUSTER=1` (a missing cluster fails) after the server-level gate tests (skip without it); shared helpers in [cluster_helpers.py](../tests/permissions/cluster_helpers.py) (not a package: `worker/tests` already is one). Secrets made by `make mcp-deploy` from `secrets/`: `mcp-tokens` (role-token hashes, `scripts/mcp_tokens.py`), `bench-mcp-key` and `inferedge-mcp-key` (tenant keys). Measured 2027-01-01: the 4 servers 125 MiB together (Go about 5 MiB each, Python about 58 MiB each); staging 151 MiB.
 - **GitOps:** [deploy/argo/](../deploy/argo/) holds the Argo CD `AppProject` (this repo, the `inferedge` namespace) and the `Application` (path `charts/inferedge`, values `values.yaml` + `values-k3d.yaml`, automated sync with self-heal, no prune; ignores the Rollout's replicas, which KEDA owns). `make argo` installs Argo Rollouts v1.11.0 and Argo CD v3.6.7 core mode, then both.
 - **`make cluster` / `make deploy`:** create the cluster (API on 127.0.0.1:6550), import the `:local` images, `helm upgrade --install`.
 - **RBAC:** none yet; per-role ServiceAccounts arrive with the MCP servers in M3.

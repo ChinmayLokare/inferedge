@@ -22,7 +22,7 @@ Read **[00-the-story.md](00-the-story.md)** first: the whole project as one stor
 | ✅ | M0 Baseline and skeleton | Made v1 reproducible from a clean clone, measured it honestly, and added tests and CI | [M0-baseline.md](M0-baseline.md) |
 | ✅ | M1 Fix and measure | Deadlines, Little's-law admission, priority lanes, reliable jobs, tracing and SLO alerts, measured against v1 | [M1-fix-and-measure.md](M1-fix-and-measure.md) |
 | ✅ | M2 Adaptive platform | Found the real bottleneck (threads vs a CPU limit), measured that "don't wait" beats adaptive batching, and added gRPC, a reranker, a small LLM, k3d with Helm, KEDA autoscaling, canaries and a k6 gate in CI | [M2-adaptive-platform.md](M2-adaptive-platform.md) |
-| ⏳ | M3 MCP servers | Tools for agents, with permissions enforced by servers and RBAC (in progress) | [M3-mcp-servers.md](M3-mcp-servers.md) |
+| ✅ | M3 MCP servers | Four MCP servers for agents; every write outside staging refused by the servers and by RBAC, tested on the live cluster | [M3-mcp-servers.md](M3-mcp-servers.md) |
 | ⏳ | M4 Autopilot | Multi-agent on-call: planner, workers, judge, fix in staging, PR | — |
 | ⏳ | M5 Evaluate and publish | 18 scenarios, a runbook baseline, results including failures | — |
 | ⏳ | M6 VerifiedRAG integration | VerifiedRAG as a real client | — |
@@ -32,10 +32,10 @@ Read **[00-the-story.md](00-the-story.md)** first: the whole project as one stor
 ```mermaid
 flowchart LR
     subgraph req["Request: 'Pump pressure dropped below threshold'"]
-        r0["M0: /v1/inference<br/>29 ms inference, then a cache hit"] --> r1["M1: /v1/embed, 500 ms deadline,<br/>one trace across both services"] --> r2["M2: gRPC, no batch wait,<br/>p95 49 ms at 50 RPS"]
+        r0["M0: /v1/inference<br/>29 ms inference, then a cache hit"] --> r1["M1: /v1/embed, 500 ms deadline,<br/>one trace across both services"] --> r2["M2: gRPC, no batch wait,<br/>p95 49 ms at 50 RPS"] --> r3["M3: API key per tenant;<br/>also an MCP tool (inferedge-mcp)"]
     end
     subgraph inc["Incident: MAX_WAIT_MS raised to 500"]
-        i0["M0: nothing notices"] --> i1["M1: latency SLO alert fires<br/>after 411 s"] --> i2["M2: k6 gate fails in CI;<br/>canary rolled back in 61 s"] --> i4["M4: Autopilot diagnoses<br/>and proposes revert_config"] --> i5["M5: scored in the eval suite"]
+        i0["M0: nothing notices"] --> i1["M1: latency SLO alert fires<br/>after 411 s"] --> i2["M2: k6 gate fails in CI;<br/>canary rolled back in 61 s"] --> i3["M3: reproduced and fixed in staging;<br/>refused in production twice"] --> i4["M4: Autopilot diagnoses<br/>and proposes revert_config"] --> i5["M5: scored in the eval suite"]
     end
 ```
 

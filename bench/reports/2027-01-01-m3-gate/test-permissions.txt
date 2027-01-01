@@ -1,0 +1,22 @@
+# make test-permissions, 2027-01-01T19:08Z, commit a8364e0 + uncommitted step-10 tests
+cd mcp/go && go test -count=1 -v -run 'TestSharedCases|TestNoWriteOutsideStaging|TestPatchConfig|TestScaleRange|TestRBACForbiddenIsARefusal|TestRBACMatchesLimits|TestOverMCP|TestParseLimitsGuardsTheBoundary' ./guard/ ./k8s-mcp/ | grep -E '^(--- |ok|FAIL|PASS)'
+--- PASS: TestSharedCases (0.01s)
+PASS
+ok  	github.com/ChinmayLokare/inferedge/mcp/guard	1.304s
+--- PASS: TestNoWriteOutsideStaging (0.01s)
+--- PASS: TestPatchConfig (0.01s)
+--- PASS: TestScaleRange (0.00s)
+--- PASS: TestRBACForbiddenIsARefusal (0.00s)
+--- PASS: TestParseLimitsGuardsTheBoundary (0.00s)
+--- PASS: TestOverMCP (0.03s)
+--- PASS: TestRBACMatchesLimits (0.00s)
+PASS
+ok  	github.com/ChinmayLokare/inferedge/mcp/k8s-mcp	0.250s
+.venv/Scripts/python -m pytest -q mcp/python/tests/test_guard.py
+....................................                                     [100%]
+36 passed in 0.54s
+REQUIRE_CLUSTER=1 .venv/Scripts/python -m pytest -q -s tests/permissions
+.................checked 3168 access reviews
+...................................
+52 passed in 94.03s (0:01:34)
+exit code: 0

@@ -64,6 +64,26 @@ The numbers are in [bench/reports/m2-gate.md](../bench/reports/m2-gate.md).
 
 ➡️ Details: [M2-adaptive-platform.md](M2-adaptive-platform.md)
 
-## Chapters 3 to 6 ⏳
+## Chapter 3: tools for agents, with locks (M3) ✅
+
+M3 builds what Autopilot will use to investigate: four MCP servers. **prometheus-mcp** answers questions about metrics, **k8s-mcp** reads the cluster and can change staging, **bench-mcp** replays load against staging, and **inferedge-mcp** offers the platform itself as tools.
+
+The hard part isn't the tools; it's what a caller may do with them. Every call goes through one permission check, written in Go and in Python, and both versions must pass the same table of cases:
+- **who you are:** a token, kept only as a hash;
+- **what your role may call:** a table in the repo;
+- **whether writes are on:** a kill switch, where an error means "no";
+- **a record:** an audit line, written before the tool runs.
+
+Then a second lock, outside the code: **Kubernetes RBAC**. k8s-mcp's account may write only three named objects in staging. A test asks Kubernetes 3,168 questions ("may this account do X?") and every answer matches the allow list. Then, with k8s-mcp's own token, it tries the running example's incident in production: **403**.
+
+Our sentence now needs an API key, and each tenant has a rate limit. That cost nothing measurable. The incident can now be reproduced and fixed **in staging**: through k8s-mcp, `MAX_WAIT_MS` went to 500 and back to 0 there, while the same change in production was refused twice over.
+
+A real run of the new tools also caught a bug from M1: Prometheus couldn't see the first burst of deadline drops after a restart, because the counter's series didn't exist yet. Fixed by starting every known series at 0.
+
+The gate is one command, `make test-permissions`: [bench/reports/m3-gate.md](../bench/reports/m3-gate.md).
+
+➡️ Details: [M3-mcp-servers.md](M3-mcp-servers.md)
+
+## Chapters 4 to 6 ⏳
 
 MCP servers that give agents safe tools (M3), Autopilot catching the `MAX_WAIT_MS` incident (M4), scoring it all honestly (M5), and VerifiedRAG as a real client (M6). These are written as each milestone finishes.

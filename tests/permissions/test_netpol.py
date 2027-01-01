@@ -9,6 +9,7 @@ pod, and checks whether a connection gets through. Skips without the cluster.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import subprocess
 from pathlib import Path
@@ -21,7 +22,11 @@ REPO = Path(__file__).resolve().parents[2]
 CURL_IMAGE = "curlimages/curl:8.24.0"
 BLOCKED = "blocked"
 
-pytestmark = pytest.mark.skipif(bool(reason := cluster_ready()), reason=reason or "ready")
+# Under REQUIRE_CLUSTER=1 (make test-permissions) a missing cluster fails instead of skipping.
+pytestmark = pytest.mark.skipif(
+    bool(reason := cluster_ready()) and not os.environ.get("REQUIRE_CLUSTER"),
+    reason=reason or "ready",
+)
 
 
 def _kubectl(*args: str, timeout: float = 90) -> subprocess.CompletedProcess[str]:

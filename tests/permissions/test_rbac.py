@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import socket
 import ssl
 import subprocess
@@ -103,7 +104,11 @@ def expected(sa: str, ns: str, verb: str, group: str, resource: str, sub: str, n
     return False
 
 
-pytestmark = pytest.mark.skipif(bool(reason := cluster_ready()), reason=reason or "ready")
+# Under REQUIRE_CLUSTER=1 (make test-permissions) a missing cluster fails instead of skipping.
+pytestmark = pytest.mark.skipif(
+    bool(reason := cluster_ready()) and not os.environ.get("REQUIRE_CLUSTER"),
+    reason=reason or "ready",
+)
 
 
 @pytest.fixture(scope="module")

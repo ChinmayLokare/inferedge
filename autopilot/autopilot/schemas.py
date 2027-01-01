@@ -107,6 +107,9 @@ class Finding(_Model):
     confidence: float = Field(ge=0, le=1)
     cost_usd: float = Field(default=0.0, ge=0)
     error: str | None = Field(default=None, max_length=MAX_TEXT)
+    round: int = Field(
+        default=1, ge=1, description="set by code: the plan round this finding belongs to"
+    )
 
     @model_validator(mode="after")
     def _evidence_backs_verdict(self) -> Finding:
@@ -165,5 +168,10 @@ class IncidentState(_Model):
     experiment: ExperimentResult | None = None
     pr_url: str | None = None
     status: Literal["open", "escalated", "awaiting_review", "resolved", "abandoned"] = "open"
-    spent_usd: float = Field(default=0.0, ge=0)
-    model_calls: int = Field(default=0, ge=0)
+    # Added for the graph (M4 step 6): parallel workers report cost as deltas
+    # that add up; started_at (wall clock) survives a restart for the budget.
+    spent_usd: Annotated[float, operator.add] = 0.0
+    model_calls: Annotated[int, operator.add] = 0
+    started_at: float = 0.0
+    changes: str = Field(default="", max_length=4000)
+    escalation_reason: str | None = Field(default=None, max_length=2000)

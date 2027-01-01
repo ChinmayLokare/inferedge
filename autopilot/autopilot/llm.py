@@ -35,6 +35,12 @@ class LLM(Protocol):
         ...
 
 
+class LLMUnavailable(Exception):  # noqa: N818
+    """The model provider (and its fallback) failed. Callers lower confidence:
+    a worker reports not_checked, the planner uses the runbook order, the judge
+    has no rubric (design.md 8.9)."""
+
+
 class InvalidOutput(Exception):  # noqa: N818
     """The model's output failed validation twice (asked once, repaired once)."""
 
@@ -76,7 +82,8 @@ async def structured_with_repair[T: BaseModel](
 @dataclass
 class FakeLLM:
     """A scripted model for tests: answers are popped in order per schema name.
-    An answer may be a dict, a raw string, or an Exception to raise."""
+    An answer may be a dict, a raw string, an Exception to raise, or a function
+    of (system, user) that answers every call (for parallel workers)."""
 
     answers: dict[str, list[Any]]
     name: str = "fake"
@@ -90,7 +97,13 @@ class FakeLLM:
         queue = self.answers.get(schema.__name__, [])
         if not queue:
             raise AssertionError(f"FakeLLM has no answer left for {schema.__name__}")
-        a = queue.pop(0)
+        a = queue[0] if callable(queue[0]) else queue.pop(0)  # a function answers every call
+        if callable(a):
+            a = a(system, user)
         if isinstance(a, BaseException):
             raise a
+        if not isinstance(a, dict | str):
+            raise TypeError(
+                f"FakeLLM answer for {schema.__name__} must be a dict or str, got {type(a)}"
+            )
         return a, Usage(100, 50, self.cost_per_call)

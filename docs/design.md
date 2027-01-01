@@ -438,6 +438,8 @@ class IncidentState(BaseModel):
     spent_usd: float = 0.0; model_calls: int = 0
 ```
 
+**Built in M4 step 6:** [autopilot/autopilot/graph.py](../autopilot/autopilot/graph.py). `IncidentState` gained `started_at`, `changes` and `escalation_reason`; `spent_usd` and `model_calls` add up deltas (parallel workers); `Finding` gained `round`. Any step that can't go on safely (budget, fix off the menu, experiment failure, failed re-check) routes to escalation. Crash recovery is tested with the Postgres checkpointer: a new graph object resumes the incident and doesn't re-run finished workers.
+
 ### 8.3 Planner and hypothesis menu
 
 The planner sees the alert context and a summary of recent changes (config and rollout history). It returns a `Plan` with 2 to 5 hypotheses from the menu.

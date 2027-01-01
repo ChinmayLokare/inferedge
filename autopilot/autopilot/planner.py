@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from autopilot.budget import BudgetTracker
 from autopilot.evidence import evidence_from_k8s
-from autopilot.llm import LLM, InvalidOutput, structured_with_repair
+from autopilot.llm import LLM, InvalidOutput, LLMUnavailable, structured_with_repair
 from autopilot.mcp_client import McpClient, McpError, ToolRefused, as_prompt_content
 from autopilot.menus import Menus
 from autopilot.schemas import AlertContext, Finding, HypothesisId, Judgment, Plan
@@ -98,8 +98,9 @@ async def plan(
         user += "\n" + _findings_block(previous, judgment)
     try:
         out = await structured_with_repair(llm, system, user, PlanOut, budget, round_no - 1)
-    except InvalidOutput as exc:
-        why = f"fallback runbook order: the planner's output was invalid twice ({str(exc)[:200]})"
+    except (InvalidOutput, LLMUnavailable) as exc:
+        why = "fallback runbook order: the planner's output was invalid twice "
+        why += f"or the model was unavailable ({str(exc)[:200]})"
         fallback = {"round": round_no, "hypotheses": list(menus.fallback_plan), "rationale": why}
         return Plan.model_validate(fallback), True
     return Plan(round=round_no, hypotheses=out.hypotheses, rationale=out.rationale), False

@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2027-01-01 (M4 step 5, branch `m4-planner-judge`).
+Last checked against the code: 2027-01-01 (M4 step 6, branch `m4-graph`).
 
 ## 1. Services and their dependencies
 
@@ -175,7 +175,7 @@ The MCP servers' shared permission checks (design.md 8.8, section 9). No MCP or 
 
 **Rules the guard enforces, in order:** unknown or empty token → `unknown_token`; tool not granted to the role → `tool_not_allowed`; for write tools, a kill switch that can't be read → `kill_switch_unreadable`, and one not set to exactly `"true"` → `writes_disabled`. An allowed call writes an `allowed` audit line **before** the tool runs (if that write fails, the tool doesn't run) and a `done` line after; a server's own argument checks raise `Refusal`, audited as `refused`. Tokens never appear in the log; arguments are cut to 2 KB.
 
-### autopilot/ (M4, in progress: core only so far)
+### autopilot/ (M4, in progress)
 
 The on-call agent (design.md section 8). Project [autopilot/pyproject.toml](../autopilot/pyproject.toml), installed by `make dev`. The core imports no agent framework (CLAUDE.md); LangGraph arrives with the graph.
 
@@ -191,6 +191,7 @@ The on-call agent (design.md section 8). Project [autopilot/pyproject.toml](../a
 | [worker.py](../autopilot/autopilot/worker.py), prompts [worker_plan.md](../autopilot/autopilot/prompts/worker_plan.md), [worker_verdict.md](../autopilot/autopilot/prompts/worker_verdict.md) | `run_worker(hypothesis, alert, menus, mcp, llm, budget, incident_id, now)` → `Finding`, never raises (timeouts after 60 s, budget, invalid output twice, no evidence → `not_checked`). Call 1 `ToolPlan` (≤ 4 `ToolCall`s; `check_call` drops anything outside the hypothesis's subset; `mcp_args` sets the absolute window: 30 min before the alert window to its end, namespace `inferedge`); call 2 `WorkerVerdict` (verdict, confidence, `cited` evidence numbers, checked to exist) over numbered evidence wrapped by `as_prompt_content`; the Finding gets exactly the cited items ([ADR-0014](adr/0014-workers-two-structured-calls.md)) |
 | [planner.py](../autopilot/autopilot/planner.py), prompt [planner.md](../autopilot/autopilot/prompts/planner.md) | `recent_changes(mcp, incident_id, window)` (production's worker revisions and the fix-menu config keys, via k8s-mcp as `worker`, wrapped as `<recent_changes>` data); `plan(round, alert, changes, menus, llm, budget, previous, judgment)` → (`Plan`, used_fallback): `PlanOut` from the model, round set by code, previous findings and judge reasons shown in round 2; invalid twice → `fallback_plan` from [hypotheses.yaml](../autopilot/autopilot/config/hypotheses.yaml) (capacity, config_regression, worker_health) |
 | [judge.py](../autopilot/autopilot/judge.py), prompt [judge.md](../autopilot/autopilot/prompts/judge.md) | `rerun_checks(findings, mcp, incident_id)` → `CheckResult` (every supported or refuted finding's prometheus evidence re-run with `query_args_for`; `values_match` within 2%; mismatches discarded; failures to run listed); `Rubric` from the model (four answers per finding, a cause, a confidence); `decide(plan, checks, rubric, round, max_rounds)` (plain code: a check that couldn't run → escalate; fewer than 2 checked → escalate; confident only with exactly one supported cause that passed its re-run, all four rubric answers for it, the rubric naming it, and the plan's top two checked; otherwise inconclusive, or escalate in the last round); `judge(...)` runs the three |
+| [graph.py](../autopilot/autopilot/graph.py) | `build_graph(deps, checkpointer)` (LangGraph 1.3.6 `StateGraph(IncidentState)`): `context` (started_at, recent changes) → `plan` (budget checked first) → one `Send("worker", WorkerInput)` per hypothesis (RetryPolicy 3 attempts) → `judge` → `propose` (injected `propose_fix`, then `Menus.validate_fix`) → `experiment` (injected `run_experiment` and `recheck`) → `change` (injected `open_change`; status `awaiting_review`) → END; `inconclusive` with rounds left → `plan`; anything unsafe → `escalate` (injected) → END. `Deps` holds menus, MCP client, model, the injected steps and clocks. Findings carry their `round`; `spent_usd` and `model_calls` are summed deltas; a checkpointer (InMemorySaver in tests, `AsyncPostgresSaver` in the cluster) resumes a crashed incident without re-running finished workers |
 
 Tests ([autopilot/tests/](../autopilot/tests/)) also check the menus against the M3 servers: every template exists in prometheus-mcp, hypothesis tools are read-only for the `worker` role, fix ranges fit inside k8s-mcp's limits, and every fix's tool is allowed for `experiment`.
 

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from autopilot.budget import BudgetExhausted, BudgetTracker
 from autopilot.evidence import evidence_from_k8s, evidence_from_query
-from autopilot.llm import LLM, InvalidOutput, structured_with_repair
+from autopilot.llm import LLM, InvalidOutput, LLMUnavailable, structured_with_repair
 from autopilot.mcp_client import McpClient, McpError, ToolRefused, as_prompt_content
 from autopilot.menus import Menus
 from autopilot.schemas import AlertContext, Evidence, Finding
@@ -162,6 +162,10 @@ async def run_worker(
     except InvalidOutput as exc:
         return _not_checked(
             hypothesis, f"invalid model output twice: {exc}"[:900], budget.spent_usd - spent_before
+        )
+    except LLMUnavailable as exc:
+        return _not_checked(
+            hypothesis, f"model unavailable: {exc}"[:900], budget.spent_usd - spent_before
         )
 
 

@@ -83,6 +83,25 @@
 
 ✅ **Check:** the rubric says "the cause is capacity", but the only supported finding is config_regression. What happens? *(Code doesn't accept the rubric's cause. The outcome is "inconclusive", with the reason "the rubric doesn't confirm it", and the next round replans.)*
 
+## Step 6: the graph 🔴 (branch `m4-graph`)
+
+🎯 **Goal:** wire planner, workers and judge into one incident flow that can't skip a safety step and survives a crash.
+
+- **The flow (LangGraph):**
+  - context → plan → one worker per hypothesis, **in parallel** (`Send`) → judge;
+  - confident → propose a fix → experiment → change;
+  - inconclusive → replan (at most 2 rounds);
+  - anything else → escalate.
+- **Nothing unverified reaches a change:** no fix for the cause, a fix off the menu or out of range, an experiment that can't run, or a failed re-check each route to **escalation**. One test per path checks that no PR was opened.
+- **Failures lower confidence, never crash** (design 8.9):
+  - a total model outage gives the runbook plan, workers reporting "not checked", and then an escalation;
+  - a spent budget escalates before round 2 instead of replanning (a break found this check had no test);
+  - parallel workers' costs add up correctly.
+- **Crash and resume:** a worker crashes mid-incident; resuming from the checkpoint finishes the incident **without re-running the worker that had already finished**. Tested in memory and with **Postgres**, resuming from a brand-new graph object as a restarted pod would.
+- **Still injected:** the experiment, re-check, change and escalation steps come in steps 7 and 8; the graph only calls them.
+
+✅ **Check:** why must a finished worker not re-run after a crash? *(Each run costs model calls, and a second run could disagree with the first. Reusing the saved finding keeps the incident's evidence and spending consistent.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: production had silently stopped following git 🔌

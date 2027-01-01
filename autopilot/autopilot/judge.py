@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from autopilot.budget import BudgetTracker
 from autopilot.evidence import evidence_from_query, query_args_for
-from autopilot.llm import LLM, InvalidOutput, structured_with_repair
+from autopilot.llm import LLM, InvalidOutput, LLMUnavailable, structured_with_repair
 from autopilot.mcp_client import McpClient, McpError, ToolRefused
 from autopilot.schemas import AlertContext, Finding, HypothesisId, Judgment, Plan
 
@@ -223,6 +223,6 @@ async def judge(
                 budget,
                 round_no - 1,
             )
-        except InvalidOutput:
+        except (InvalidOutput, LLMUnavailable):
             rubric = None  # no rubric: can't be confident, decide() says why
     return decide(plan, checks, rubric, round_no, max_rounds)

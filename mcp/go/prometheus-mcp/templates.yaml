@@ -1,0 +1,126 @@
+# The only queries prometheus-mcp runs (design.md 8.8). A caller picks a
+# template by name and fills its params; each param value must be in `enum`
+# or match `pattern` in full, so no caller can write its own PromQL.
+# `{{name}}` in a query is replaced by the param's value.
+#
+# Autopilot's hypothesis workers (M4) read these; each is tagged with the
+# causes it helps check (design.md 8.3).
+templates:
+  - name: request_rate
+    description: Requests per second answered by the gateway, by outcome (ok, rejected, deadline, invalid, error).
+    causes: [capacity]
+    unit: requests/s
+    query: 'sum by (outcome) (rate(inferedge_requests_total{lane="{{lane}}"}[{{window}}]))'
+    params: {lane: {enum: [interactive, bulk, generate]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: offered_texts_rate
+    description: Texts per second asking for admission (admitted or rejected). KEDA scales on this.
+    causes: [capacity]
+    unit: texts/s
+    query: 'sum(rate(inferedge_offered_texts_total{lane="{{lane}}"}[{{window}}]))'
+    params: {lane: {enum: [interactive, bulk, generate]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: latency_p95
+    description: p95 latency of successful requests at the gateway.
+    causes: [capacity, config_regression, worker_health, rollout]
+    unit: seconds
+    query: 'histogram_quantile(0.95, sum by (le) (rate(inferedge_request_duration_seconds_bucket{lane="{{lane}}",outcome="ok"}[{{window}}])))'
+    params: {lane: {enum: [interactive, bulk, generate]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: error_ratio_5xx
+    description: Share of requests answered with a 5xx (rejections and deadlines count).
+    causes: [capacity, worker_health, dependencies, rollout]
+    unit: ratio
+    query: 'sum(rate(inferedge_requests_total{lane="{{lane}}",code_class="5xx"}[{{window}}])) / sum(rate(inferedge_requests_total{lane="{{lane}}"}[{{window}}]))'
+    params: {lane: {enum: [interactive, bulk, generate]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: admission_rejections
+    description: Requests rejected before the worker, per second, by reason (capacity, rate_limit).
+    causes: [capacity]
+    unit: requests/s
+    query: 'sum by (reason) (rate(inferedge_admission_rejected_total{lane="{{lane}}"}[{{window}}]))'
+    params: {lane: {enum: [interactive, bulk, generate]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: deadline_drops
+    description: Requests dropped because their deadline ran out, per second, by where (gateway and worker stages).
+    causes: [capacity, config_regression]
+    unit: requests/s
+    query: 'sum by (stage) (rate(inferedge_deadline_dropped_total{lane="{{lane}}"}[{{window}}]))'
+    params: {lane: {enum: [interactive, bulk]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: queue_wait_p95
+    description: p95 time a request waits in the worker's queue before its batch runs.
+    causes: [config_regression, capacity]
+    unit: seconds
+    query: 'histogram_quantile(0.95, sum by (le) (rate(inferedge_queue_wait_seconds_bucket{lane="{{lane}}"}[{{window}}])))'
+    params: {lane: {enum: [interactive, bulk]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: batch_size_avg
+    description: Average texts per batch in the worker.
+    causes: [config_regression, capacity]
+    unit: texts
+    query: 'sum(rate(inferedge_batch_size_sum{lane="{{lane}}"}[{{window}}])) / sum(rate(inferedge_batch_size_count{lane="{{lane}}"}[{{window}}]))'
+    params: {lane: {enum: [interactive, bulk]}, window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: inference_p95
+    description: p95 time of one model call (one batch) in the worker.
+    causes: [worker_health, rollout]
+    unit: seconds
+    query: 'histogram_quantile(0.95, sum by (le) (rate(inference_duration_seconds_bucket[{{window}}])))'
+    params: {window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: inflight_vs_limit
+    description: Texts in flight to the workers, and the admission limit, by lane.
+    causes: [capacity]
+    unit: texts
+    query: 'label_replace(sum by (lane) (inferedge_inflight_texts), "series", "inflight", "", "") or label_replace(sum by (lane) (inferedge_admission_limit), "series", "limit", "", "")'
+    params: {}
+
+  - name: workers_ready
+    description: Worker pods the gateway sees, and worker pods Prometheus can scrape.
+    causes: [capacity, worker_health]
+    unit: pods
+    query: 'label_replace(max(inferedge_workers_ready), "series", "gateway_sees", "", "") or label_replace(count(up{job="inferedge-worker"} == 1), "series", "scraped_up", "", "")'
+    params: {}
+
+  - name: worker_memory
+    description: Resident memory of each worker process.
+    causes: [worker_health]
+    unit: bytes
+    query: 'process_resident_memory_bytes{job="inferedge-worker"}'
+    params: {}
+
+  - name: cache_hit_ratio
+    description: Share of texts answered from the Redis cache.
+    causes: [cache]
+    unit: ratio
+    query: 'sum(rate(cache_hits_total[{{window}}])) / (sum(rate(cache_hits_total[{{window}}])) + sum(rate(cache_misses_total[{{window}}])))'
+    params: {window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: cache_errors
+    description: Redis cache errors per second, by operation.
+    causes: [cache, dependencies]
+    unit: errors/s
+    query: 'sum by (op) (rate(inferedge_cache_errors_total[{{window}}]))'
+    params: {window: {enum: [1m, 5m, 15m, 30m]}}
+
+  - name: jobs_pending
+    description: Jobs waiting in the Redis stream, and dead jobs per second.
+    causes: [capacity, worker_health, dependencies]
+    unit: jobs
+    query: 'label_replace(max(inferedge_jobs_pending), "series", "pending", "", "") or label_replace(sum(rate(inferedge_jobs_dead_total[5m])), "series", "dead_per_s", "", "")'
+    params: {}
+
+  - name: slo_error_ratio
+    description: An SLO's error ratio over a window, from the recording rules (prometheus/rules/slo.yml).
+    causes: [capacity, config_regression, worker_health, dependencies, rollout]
+    unit: ratio
+    query: 'slo:{{sli}}:error_ratio_rate{{slo_window}}'
+    params: {sli: {enum: [interactive_latency, interactive_availability, job_completion]}, slo_window: {enum: [5m, 30m, 1h, 6h]}}
+
+  - name: worker_canary_queue_wait_p95
+    description: p95 queue wait per worker ReplicaSet hash during an Argo Rollouts canary (k3d only).
+    causes: [rollout]
+    unit: seconds
+    query: 'histogram_quantile(0.95, sum by (le, rollouts_pod_template_hash) (rate(inferedge_queue_wait_seconds_bucket{lane="interactive"}[{{window}}])))'
+    params: {window: {enum: [1m, 5m, 15m]}}

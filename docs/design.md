@@ -541,6 +541,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 | `bench-mcp`      | Python   | `run(profile)`, `result(run_id)`                                                                                                             | Staging only; at most 100 RPS and 300 s; one run at a time                                                                                                                |
 | `inferedge-mcp`  | Python   | `embed`, `rerank`, `generate`, `submit_job`, `job_status`                                                                                    | Same API keys, rate limits and admission as HTTP clients                                                                                                                  |
 
+**Built in M3 step 3:** `prometheus-mcp` in [mcp/go/prometheus-mcp/](../mcp/go/prometheus-mcp/), on the official Go SDK v1.9.1 (stateless Streamable HTTP). Its range limit is given in minutes (1 to 360) with at most 1,000 samples per series; a query over the limits is refused, not cut down. Change points use binary segmentation with noise estimated from first differences (M3 Problem 5). The servers live in `mcp/go/` (one Go module: `guard`, `mcpserve`, one folder per server) and `mcp/python/` (one project: `mcpguard` and the Python servers), not one folder per server as in section 14.
+
 **Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
 
 ### 8.9 Failure handling
@@ -711,10 +713,9 @@ inferedge/
   model/                           # export and parity scripts
   autopilot/                       # LangGraph app: graph, nodes, schemas, prompts, menus
   mcp/
-    prometheus-mcp/                # Go
-    k8s-mcp/                       # Go
-    bench-mcp/                     # Python
-    inferedge-mcp/                 # Python
+    permissions.yaml               # role -> tools per server (M3)
+    go/                            # Go module: guard, mcpserve, prometheus-mcp, k8s-mcp
+    python/                        # Python project: mcpguard, bench-mcp, inferedge-mcp
   bench/                           # benchmark harness, aggregate.py, k6 scripts, reports/ (committed)
   evals/
     scenarios/                     # YAML scenarios

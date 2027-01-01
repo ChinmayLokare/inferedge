@@ -37,6 +37,19 @@
 
 ✅ **Check:** why does a rate-limit failure let requests through, while an unreadable kill switch blocks writes? *(They protect different things. The kill switch stops agents changing things, so a failure must mean "no". Rate limits share capacity fairly between known callers, so a Redis hiccup shouldn't turn into an outage for everyone; authentication still applies.)*
 
+## Step 3: prometheus-mcp, metrics for agents 🟡 (branch `m3-prometheus-mcp`)
+
+🎯 **Goal:** an agent can ask "what did queue wait do in the last 30 minutes?" without ever writing PromQL, and gets an answer small enough to reason about.
+
+- **Three tools:** `list_templates`, `query` and `active_alerts`, over MCP's Streamable HTTP, built on the official Go SDK.
+- **Only named queries:** [templates.yaml](../mcp/go/prometheus-mcp/templates.yaml) holds 17 PromQL templates. A caller picks one and fills its params, and each value must come from a fixed list or match a strict pattern in full. An injection attempt like `lane="interactive\"} or vector(1)…` is refused with `bad_param`.
+- **Limits, refused rather than cut down:** at most 6 h, 1,000 samples and 50 series.
+- **Summaries, not samples:** each series comes back as min, max, mean, first, last and up to 3 **change points** ("queue wait jumped from 0.02 s to 0.5 s at 12:01:30"). That is what a diagnosis needs, in a few hundred tokens.
+- **Untrusted labels:** label values are cut to 128 characters and come with a note that they are data, never instructions.
+- **Checked on the real thing:** all 17 templates ran as valid PromQL against the Compose Prometheus. The real binary answered a 90-minute query with 3 change points over the benchmark window, refused the injection, and answered 401 without a token.
+
+✅ **Check:** why return change points instead of the raw samples? *(Raw samples cost thousands of tokens and make the model do arithmetic it is bad at. Code finds the shift exactly; the model only has to reason about what it means.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝
@@ -62,6 +75,12 @@
 - **What happened:** free memory was 19 to 250 MB during the step 2 runs, with up to 23,000 pages/s. Windows' memory compression alone held 3.7 GB of other apps.
 - **What I did:** stopped Jaeger for both arms, and relied on alternating runs (old, new, old, …), so both builds saw the same conditions. Every run's `machine.txt` records free memory, and the report says plainly that its absolute numbers aren't comparable with earlier reports.
 - **Lesson:** alternating runs make a comparison fair even on a busy machine. They don't make its absolute numbers true.
+
+### Problem 5: change points missed a spike that came back down 📈
+
+- **What happened:** the first change-point search measured noise from what was left after one split. For a series that goes up and comes back down (1 → 5 → 1), any single split leaves the other level mixed into one side, so every split looked like noise, and none was found. The test for this case failed.
+- **Fix:** estimate noise once per series from the differences between neighbouring samples, using the median (robust to the one big jump), and choose the split with the standard weighted (CUSUM) statistic. The up-then-down test now finds both changes, and flat or noisy series still find none.
+- **Lesson:** the incident shapes that matter (a spike, a step, a step back) each need their own test case.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

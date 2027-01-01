@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2027-01-01 (M3 step 2, branch `m3-api-keys`).
+Last checked against the code: 2027-01-01 (M3 step 3, branch `m3-prometheus-mcp`).
 
 ## 1. Services and their dependencies
 
@@ -146,7 +146,7 @@ classDiagram
 | [bench/slo_incident_check.py](../bench/slo_incident_check.py) | Sends traffic and waits for `InteractiveLatencyBurnRateFast` (the `MAX_WAIT_MS` incident) |
 | [bench/aggregate.py](../bench/aggregate.py) | `aggregate(run_dirs)`: median and min-to-max over repeat runs |
 
-### mcp/ (M3, in progress: permission checks only so far)
+### mcp/ (M3, in progress)
 
 The MCP servers' shared permission checks (design.md 8.8, section 9). No MCP or agent-framework imports, so they are plain code with table tests. The Go and Python versions enforce the same rules and run the same cases.
 
@@ -155,6 +155,9 @@ The MCP servers' shared permission checks (design.md 8.8, section 9). No MCP or 
 | [mcp/permissions.yaml](../mcp/permissions.yaml) | Per server: which role may call which tool, and which tools are writes |
 | [mcp/testdata/guard_cases.yaml](../mcp/testdata/guard_cases.yaml) | Shared cases (role, tool, kill switch state → allowed or refusal reason), run by both test suites |
 | [mcp/go/guard/](../mcp/go/guard/) (Go module `github.com/ChinmayLokare/inferedge/mcp`) | `LoadPolicy`/`ParsePolicy` → `Policy.Allowed`, `IsWrite`; `LoadTokens`/`ParseTokens` → `Tokens.Role` (SHA-256 lookup), `HashToken`; `KillSwitch` interface with `StaticKillSwitch` and `ConfigMapKillSwitch` (`NewInClusterKillSwitch`: reads the ConfigMap through the API on every write call); `AuditLog.Write(AuditEntry)`; `Guard.Authorize`, `Guard.Run(ctx, Call, fn)`; `Refusal` / `Refuse(reason, detail)` |
+| [mcp/go/mcpserve/](../mcp/go/mcpserve/) | Connects the guard to the MCP Go SDK v1.9.1: `Guarded(g, name, fn)` wraps a tool in `guard.Run` (token from `Authorization: Bearer`, incident from `X-Incident-Id`, refusals become tool errors `refused: <reason>`); `RequireKnownToken` (401 before MCP for unknown tokens, audited as tool `(http)`); `Handler` (stateless Streamable HTTP at `/mcp`, JSON responses, open `/healthz`); `GuardFromEnv(server)` (`PERMISSIONS_FILE`, `TOKENS_FILE`, `AUDIT_LOG`, `KILL_SWITCH` = `configmap:<ns>/<name>` (default `autopilot/mcp-kill-switch`), `on` or `off`) |
+| [mcp/go/prometheus-mcp/](../mcp/go/prometheus-mcp/) | Read-only metrics server (`:8090`). Tools `list_templates`, `query(template, params, minutes, step_seconds, end)`, `active_alerts`. Queries only from [templates.yaml](../mcp/go/prometheus-mcp/templates.yaml) (17 templates, each tagged with the causes it helps check; params only from `enum` or a full-match `pattern`). Refusals: `unknown_template`, `bad_param`, `range_too_long` (> 360 min), `too_many_points` (step < 5 s or > 1000 samples), `too_many_series` (> 50). `summarize` returns min, max, mean, first, last, missing (NaN/Inf) and up to 3 change points (binary segmentation, noise from the MAD of first differences), never raw samples; label values cut to 128 characters, with a note that they are untrusted data |
+| [mcp/go/Dockerfile](../mcp/go/Dockerfile) | One image per Go server (`--build-arg SERVER=...`, context `mcp/`), non-root, with the permission table at `/etc/mcp/permissions.yaml` |
 | [mcp/python/mcpguard/](../mcp/python/mcpguard/) (project [mcp/python/pyproject.toml](../mcp/python/pyproject.toml)) | The same in Python: `load_policy`, `parse_tokens`, `hash_token`, `StaticKillSwitch`, `ConfigMapKillSwitch.in_cluster`, `open_audit_log`, `Guard.authorize`, `await Guard.run(Call, fn)`, `Refusal` |
 
 **Rules the guard enforces, in order:** unknown or empty token → `unknown_token`; tool not granted to the role → `tool_not_allowed`; for write tools, a kill switch that can't be read → `kill_switch_unreadable`, and one not set to exactly `"true"` → `writes_disabled`. An allowed call writes an `allowed` audit line **before** the tool runs (if that write fails, the tool doesn't run) and a `done` line after; a server's own argument checks raise `Refusal`, audited as `refused`. Tokens never appear in the log; arguments are cut to 2 KB.

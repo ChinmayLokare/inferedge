@@ -1,0 +1,19 @@
+# Autopilot (design.md section 8): the LangGraph on-call agent. Core logic
+# (schemas, menus, budget, judge checks) has no agent-framework imports
+# (CLAUDE.md); graph nodes are thin wrappers. Lint, format, type and test
+# settings come from the repo's root pyproject.toml.
+[project]
+name = "inferedge-autopilot"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic==2.14.4",
+    "pyyaml==6.0.5",
+]
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["autopilot"]

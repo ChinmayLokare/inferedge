@@ -1,0 +1,21 @@
+# Models (design.md 8.1 and 13). Model IDs and prices live here, not in code.
+# Prices in USD per 1M tokens, from Anthropic's model table (cached
+# 2026-12-10, checked 2026-12-27); re-check before paid runs. Haiku 5.5 costs
+# 5x for prompts over 100K tokens; tool results are summaries, so prompts stay
+# well under that.
+models:
+  default:
+    provider: anthropic
+    model: claude-haiku-5-5
+    max_tokens: 2048
+    price: {input: 0.10, output: 0.50, input_long: 0.50, output_long: 2.50, long_above_tokens: 100000}
+  comparison:
+    provider: anthropic
+    model: claude-sonnet-5-6
+    max_tokens: 2048
+    price: {input: 2.00, output: 10.00}
+  local:
+    provider: ollama
+    model: qwen3:4b
+    max_tokens: 2048
+    price: {input: 0.0, output: 0.0}

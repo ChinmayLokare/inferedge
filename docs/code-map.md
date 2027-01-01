@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2027-01-01 (M4 step 1, branch `m4-groundwork`).
+Last checked against the code: 2027-01-01 (M4 step 2, branch `m4-schemas`).
 
 ## 1. Services and their dependencies
 
@@ -54,7 +54,7 @@ The gateway and worker have no Go interfaces or Python Protocols; the one interf
 | [slo.go](../gateway/slo.go) | `observe` (wraps the writer; `done` records duration and count), `outcomeOf` | `observedWriter` (status; `writeAPIError` sets the error code), `requestDuration`, `requestsTotal` |
 | [generate.go](../gateway/generate.go) | `generateHandler` (`POST /v1/generate`), `streamGeneration` (proxies llama.cpp `/v1/chat/completions` stream as SSE; deadline or disconnect cancels upstream), `initGenerate` | `GenerateRequest`, `llmClient`, `generateModel` (`GENERATE_MODEL`), gate `generate` (`GENERATE_ADMISSION_LIMIT`, 4), metrics `inferedge_generate_first_token_seconds`, `inferedge_generate_tokens_total` |
 | [rerank.go](../gateway/rerank.go) | `rerankHandler` (`POST /v1/rerank`), `rerankPassages` (deadline, admission per passage, worker call), `rerankGRPC`, `initRerank` | `RerankRequest`, `RerankResponse`, `workerRerank`, `defaultRerankModel` (`DEFAULT_RERANK_MODEL`) |
-| [grpcclient.go](../gateway/grpcclient.go) | `initGRPC` (`WORKER_TRANSPORT` http or grpc, `WORKER_GRPC_ADDR`; `round_robin` over every address, so `dns:///worker-headless:50051` reaches every pod), `callWorkerGRPC` (same results and errors as HTTP; deadline from the context, trace context via otelgrpc) | `workerTransportMode`, `grpcConn`, `grpcWorker` |
+| [grpcclient.go](../gateway/grpcclient.go) | `initGRPC` (`WORKER_TRANSPORT` http or grpc, `WORKER_GRPC_ADDR`; `round_robin` over every address, so `dns:///worker-headless:50051` reaches every pod), `callWorkerGRPC` (same results and errors as HTTP; deadline from the context, trace context via otelgrpc), `grpcCallError(ctx, lane, err, now)` (`DeadlineExceeded` is `waiting_for_worker` when the deadline time has passed, even before the context's own timer fires; otherwise `worker`) | `workerTransportMode`, `grpcConn`, `grpcWorker` |
 | [gen/inferedgev1/](../gateway/gen/inferedgev1/) | generated from [proto/inferedge/v1/worker.proto](../proto/inferedge/v1/worker.proto) by `make proto` | |
 | [tracing.go](../gateway/tracing.go) | `initTracing` (OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO`), `traced` (otelhttp server span per route), `tracedTransport` (client span + `traceparent`), `requestIDFrom` (trace ID as `request_id`), `annotate` | |
 | [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline(lane, ms)`, `deadlineError(lane, stage)` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `bulkDefaultDeadline` (`BULK_DEFAULT_DEADLINE_MS`, 30000), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`) |
@@ -174,6 +174,18 @@ The MCP servers' shared permission checks (design.md 8.8, section 9). No MCP or 
 | [mcp/python/Dockerfile](../mcp/python/Dockerfile) | One image for the Python servers (`python:3.12.16-slim`, non-root; `python -m bench_mcp` by default, or `-m inferedge_mcp`) |
 
 **Rules the guard enforces, in order:** unknown or empty token → `unknown_token`; tool not granted to the role → `tool_not_allowed`; for write tools, a kill switch that can't be read → `kill_switch_unreadable`, and one not set to exactly `"true"` → `writes_disabled`. An allowed call writes an `allowed` audit line **before** the tool runs (if that write fails, the tool doesn't run) and a `done` line after; a server's own argument checks raise `Refusal`, audited as `refused`. Tokens never appear in the log; arguments are cut to 2 KB.
+
+### autopilot/ (M4, in progress: core only so far)
+
+The on-call agent (design.md section 8). Project [autopilot/pyproject.toml](../autopilot/pyproject.toml), installed by `make dev`. The core imports no agent framework (CLAUDE.md); LangGraph arrives with the graph.
+
+| File | Entry points |
+|---|---|
+| [schemas.py](../autopilot/autopilot/schemas.py) | design 8.2 as Pydantic models, `extra="forbid"`: `AlertContext` (absolute, time-zoned window; labels cut to 20 × 128 characters), `Budget`, `Plan` (2 to 5 distinct `HypothesisId`s), `Evidence` (absolute `start`/`end`, so the judge can re-run it), `Finding` (supported or refuted needs evidence; not_checked has confidence 0), `Judgment` (confident needs a cause and passed checks), `FixProposal`, `ExperimentResult` (baseline, fix and both repeats), `IncidentState` (`findings` with an `operator.add` reducer) |
+| [menus.py](../autopilot/autopilot/menus.py) | `load_menus()` → `Menus` from [config/hypotheses.yaml](../autopilot/autopilot/config/hypotheses.yaml) (each hypothesis's prometheus-mcp templates and read-only k8s-mcp tools) and [config/fixes.yaml](../autopilot/autopilot/config/fixes.yaml) (causes, parameter ranges, the MCP call; `revert_config` values take their range from k8s-mcp's `limits.yaml`); `Menus.validate_fix(proposal, cause)` raises `FixRejected` (`fix_not_on_menu`, `cause_escalates`, `fix_wrong_cause`, `fix_has_no_tool`, `bad_params`, `param_out_of_range`); `Menus.mcp_call(proposal)` → `McpCall(server, tool, args)` |
+| [budget.py](../autopilot/autopilot/budget.py) | `load_budget`, `load_models` ([config/models.yaml](../autopilot/autopilot/config/models.yaml): model IDs and prices), `cost_usd(price, in, out)` (long-prompt prices above 100K input tokens), `BudgetTracker.check(rounds_done)` / `charge(usd)` → `BudgetExhausted` |
+
+Tests ([autopilot/tests/](../autopilot/tests/)) also check the menus against the M3 servers: every template exists in prometheus-mcp, hypothesis tools are read-only for the `worker` role, fix ranges fit inside k8s-mcp's limits, and every fix's tool is allowed for `experiment`.
 
 ## 3. User-facing flows
 

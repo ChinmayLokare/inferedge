@@ -1,0 +1,28 @@
+# The hypothesis menu (design.md 8.3). The planner may only pick from these;
+# each worker may only use its own tools. Tools run with the `worker` role's
+# token, which is read-only (mcp/permissions.yaml).
+hypotheses:
+  capacity:
+    description: Arrival rate near or above measured capacity; queueing, admission rejections, deadline drops, too few workers.
+    prometheus_templates: [request_rate, offered_texts_rate, admission_rejections, deadline_drops, inflight_vs_limit, workers_ready, batch_size_avg]
+    k8s_tools: []
+  dependencies:
+    description: Redis slow or failing (cache errors, job stream backing up).
+    prometheus_templates: [cache_errors, jobs_pending, error_ratio_5xx]
+    k8s_tools: [get]
+  worker_health:
+    description: Workers restarting, out of memory, not ready, or slow per batch.
+    prometheus_templates: [workers_ready, worker_memory, inference_p95, error_ratio_5xx]
+    k8s_tools: [get, logs]
+  config_regression:
+    description: A config change (ConfigMap or pod template) in the incident window lines up with a metric change point.
+    prometheus_templates: [queue_wait_p95, latency_p95, batch_size_avg, deadline_drops]
+    k8s_tools: [get, history]
+  cache:
+    description: Cache hit rate fell (flush, key change, evictions), so more texts reach the workers.
+    prometheus_templates: [cache_hit_ratio, cache_errors, offered_texts_rate]
+    k8s_tools: []
+  rollout:
+    description: A new worker version or canary step in the window; latency or errors differ by version.
+    prometheus_templates: [worker_canary_queue_wait_p95, latency_p95, error_ratio_5xx]
+    k8s_tools: [get, history]

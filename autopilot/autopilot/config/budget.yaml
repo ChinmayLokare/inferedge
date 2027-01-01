@@ -1,0 +1,6 @@
+# Per-incident budget (design.md 8.2 and 9). Running out stops the incident
+# and escalates with what is known (8.9).
+max_rounds: 2
+max_model_calls: 20
+max_usd: 0.10
+max_wall_clock_s: 900

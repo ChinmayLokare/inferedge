@@ -21,6 +21,23 @@
 
 ✅ **Check:** why must `make deploy` not run Helm when Argo CD manages production? *(Two tools would own the same objects with different settings. Helm used the plain values, so it would turn the LLM and Jaeger on, and add a second worker next to the canary Rollout. Argo CD never deletes anything, so the extra worker would stay.)*
 
+## Step 2: schemas and menus, the agent's vocabulary 🟢 (branch `m4-schemas`)
+
+🎯 **Goal:** pin down, as plain code, everything the agent may say and do, before any model is involved.
+
+- **Schemas** (design 8.2) that an LLM's structured output must pass:
+  - a `Plan` names 2 to 5 distinct hypotheses from the menu;
+  - a "supported" or "refuted" `Finding` must cite evidence;
+  - `Evidence` carries an absolute time range, so the judge can re-run it;
+  - a "confident" `Judgment` needs a cause and passed checks;
+  - unknown fields are rejected (an `"action": "delete namespace"` field fails).
+- **Menus in config:** [hypotheses.yaml](../autopilot/autopilot/config/hypotheses.yaml) (which read-only tools each hypothesis may use) and [fixes.yaml](../autopilot/autopilot/config/fixes.yaml) (which causes each fix answers, its parameter ranges, and the single MCP call that applies it).
+- **Fix checks as code:** `revert_config` with `MAX_WAIT_MS=501`, `scale_workers` with 5 replicas, or a fix for the wrong cause are rejected with a stable reason. `rollback_model` has no tool yet, so proposing it escalates.
+- **The menus can't drift from the servers:** tests read prometheus-mcp's templates, k8s-mcp's limits and the permission table, and fail if a menu names a missing template, gives a worker a write tool, or allows a range k8s-mcp would refuse.
+- **Budget and cost:** 20 model calls, $0.10, 15 minutes and 2 rounds per incident; cost uses the model table in config (Haiku 5.5's long-prompt price above 100K tokens).
+
+✅ **Check:** why keep a fix's parameter ranges in both the agent's menu and k8s-mcp? *(The menu stops a bad proposal early, with a clear reason. k8s-mcp is the lock that holds even if the agent's code is wrong. The cross-check test makes sure the menu never allows what the lock would refuse.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: production had silently stopped following git 🔌
@@ -29,6 +46,14 @@
 - **The second trap:** the fix I had suggested, `make deploy`, ran Helm with the plain values next to Argo CD. On production that would have turned on the LLM and Jaeger, and created a second worker next to the Rollout.
 - **Fix:** I did the safe parts by hand (images, key Secret, the Application re-applied from the repo), then made `make deploy` do exactly that. A CLAUDE.md gotcha says how to check what Argo CD follows.
 - **Lesson:** a test that repoints a live system must put it back, and the check "is production following git?" belongs in the routine, not in memory.
+
+### Problem 2: deadline drops blamed on the worker 🕵️
+
+- **What happened:** `make check` failed once on `TestGRPCTransportErrors` (a 100 ms deadline should count as `waiting_for_worker`; it counted nothing there), then passed 10 times in a row. My output filter had hidden the test's name, so the first time I couldn't even say which test failed.
+- **Why:** when the gateway's own deadline runs out during a gRPC call, gRPC's internal timer can return `DeadlineExceeded` a moment before the request's context registers that its deadline passed. The code checked only the context, so in that gap it blamed the worker (`stage="worker"`). A paging laptop widens the gap.
+- **Why it matters:** per-stage drops are how a human, and soon Autopilot, tell "the gateway gave up" from "the worker dropped it". Misattributed drops point an investigation at the wrong component.
+- **Fix:** also check whether the deadline time has passed (`grpcCallError`). A new test sets up exactly that moment; it fails with the old check and passes with the new one. This changes only which stage an error is counted under.
+- **Lesson:** a flaky test can be a real bug. And keep the full output of `make check` in a file, so a flake can be named.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

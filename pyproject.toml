@@ -13,18 +13,18 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
 # The worker uses flat imports from its own folder.
-known-first-party = ["batch_policy", "batcher", "grpc_server", "worker_pb2", "worker_pb2_grpc", "deadline", "jobs", "main", "metrics", "model", "registry", "tests", "tracing", "mcpguard", "mcpserve", "bench_mcp", "inferedge_mcp", "cluster_helpers"]
+known-first-party = ["batch_policy", "batcher", "grpc_server", "worker_pb2", "worker_pb2_grpc", "deadline", "jobs", "main", "metrics", "model", "registry", "tests", "tracing", "mcpguard", "mcpserve", "bench_mcp", "inferedge_mcp", "cluster_helpers", "autopilot"]
 
 [tool.pytest.ini_options]
-testpaths = ["worker/tests", "mcp/python/tests", "scripts", "tests"]
-pythonpath = ["mcp/python"]
+testpaths = ["worker/tests", "mcp/python/tests", "scripts", "tests", "autopilot/tests"]
+pythonpath = ["mcp/python", "autopilot"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.pyright]
-include = ["worker", "bench", "model", "mcp/python", "scripts", "tests"]
+include = ["worker", "bench", "model", "mcp/python", "scripts", "tests", "autopilot"]
 exclude = ["**/.venv", "**/__pycache__", "worker/worker_pb2*"]
-extraPaths = ["worker", "model", "mcp/python", "tests/permissions"]
+extraPaths = ["worker", "model", "mcp/python", "tests/permissions", "autopilot"]
 pythonVersion = "3.12"
 typeCheckingMode = "basic"
 venvPath = "."

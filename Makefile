@@ -22,7 +22,7 @@ help: ## List targets
 
 dev: ## Create .venv (Python 3.12) with worker, test, bench, model-tool and Python MCP server dependencies
 	uv venv -p 3.12 --allow-existing .venv
-	uv pip install -p .venv -r worker/requirements-dev.txt -r bench/requirements.txt -r model/requirements.txt -e mcp/python $(TORCH_INDEX)
+	uv pip install -p .venv -r worker/requirements-dev.txt -r bench/requirements.txt -r model/requirements.txt -e mcp/python -e autopilot $(TORCH_INDEX)
 
 model: ## Export MiniLM and the reranker to ONNX (parity gates), fetch the LLM GGUF, check registry checksums
 	$(PY) model/export_onnx.py

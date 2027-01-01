@@ -1,0 +1,35 @@
+# The fix menu (design.md 8.6). A fix is valid only for its causes and inside
+# its parameter ranges; k8s-mcp enforces the same ranges again
+# (mcp/go/k8s-mcp/limits.yaml), and a test checks these fit inside them.
+# `call` is the one MCP call that applies the fix in staging (`int_args` are
+# sent as numbers; patch_config takes every value as a string); the change step
+# writes the same setting into the production values file in a pull request.
+fixes:
+  revert_config:
+    causes: [config_regression]
+    params:
+      key: {enum: [MAX_WAIT_MS, MAX_BATCH_SIZE, BATCHING_ENABLED]}
+      value: {from_config_key: key}        # the key's own range in k8s-mcp's limits
+    call: {server: k8s-mcp, tool: patch_config, args: {key: "{key}", value: "{value}"}}
+  set_admission_limit:
+    causes: [capacity]
+    params:
+      value: {int: [10, 200]}
+    call: {server: k8s-mcp, tool: patch_config, args: {key: ADMISSION_LIMIT, value: "{value}"}}
+  scale_workers:
+    causes: [capacity]
+    params:
+      replicas: {int: [1, 4]}
+    call: {server: k8s-mcp, tool: scale, args: {replicas: "{replicas}"}, int_args: [replicas]}
+  raise_memory_limit:
+    causes: [worker_health]
+    params:
+      memory_mib: {int: [512, 2048]}
+    call: {server: k8s-mcp, tool: set_memory_limit, args: {memory_mib: "{memory_mib}"}, int_args: [memory_mib]}
+  rollback_model:
+    causes: [rollout]
+    params: {}
+    call: null                             # no tool yet (ADR-0013): proposing it escalates
+
+# Causes with no automatic fix: Autopilot escalates with its diagnosis.
+escalate_causes: [dependencies, cache]

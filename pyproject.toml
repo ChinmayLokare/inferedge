@@ -13,7 +13,7 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
 # The worker uses flat imports from its own folder.
-known-first-party = ["batch_policy", "batcher", "grpc_server", "worker_pb2", "worker_pb2_grpc", "deadline", "jobs", "main", "metrics", "model", "registry", "tests", "tracing", "mcpguard"]
+known-first-party = ["batch_policy", "batcher", "grpc_server", "worker_pb2", "worker_pb2_grpc", "deadline", "jobs", "main", "metrics", "model", "registry", "tests", "tracing", "mcpguard", "mcpserve", "bench_mcp"]
 
 [tool.pytest.ini_options]
 testpaths = ["worker/tests", "mcp/python/tests", "scripts"]

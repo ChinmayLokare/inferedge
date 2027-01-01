@@ -246,3 +246,17 @@ def test_rerank_not_loaded_is_503(monkeypatch):
         TestClient(main.app).post("/rerank", json={"query": "q", "passages": ["a"]}).status_code
         == 503
     )
+
+
+def test_deadline_drop_series_exist_before_any_drop() -> None:
+    """Every lane and stage is exported at 0 from the start (M3 Problem 6)."""
+    from prometheus_client import REGISTRY
+
+    import metrics  # noqa: F401  (creates the series on import)
+
+    for lane in ("interactive", "bulk"):
+        for stage in ("arrival", "queue", "too_late"):
+            value = REGISTRY.get_sample_value(
+                "inferedge_deadline_dropped_total", {"lane": lane, "stage": stage}
+            )
+            assert value is not None, (lane, stage)

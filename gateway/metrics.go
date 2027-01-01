@@ -161,6 +161,32 @@ func initMetrics() {
 		generateFirstToken,
 		generateTokensTotal,
 	)
+	initMetricSeries()
+}
+
+// initMetricSeries creates every known label combination of the counters
+// that incidents show up in, at 0. Without this a series is born at its
+// first value (say 16 deadline drops in one scrape), and rate() and
+// increase() ignore that first burst, because they need an earlier sample
+// (M3 Problem 6).
+func initMetricSeries() {
+	for _, lane := range []string{laneInteractive, laneBulk, laneGenerate} {
+		offeredTexts.WithLabelValues(lane)
+		for _, reason := range []string{"capacity", "rate_limit"} {
+			admissionRejectedByReason.WithLabelValues(lane, reason)
+		}
+		for _, oc := range [][2]string{{"ok", "2xx"}, {"invalid", "4xx"}, {"rejected", "5xx"}, {"deadline", "5xx"}, {"error", "5xx"}} {
+			requestsTotal.WithLabelValues(lane, oc[0], oc[1])
+		}
+	}
+	for _, lane := range []string{laneInteractive, laneBulk} {
+		for _, stage := range []string{"before_send", "waiting_for_worker", "worker"} {
+			deadlineDroppedTotal.WithLabelValues(lane, stage)
+		}
+	}
+	for _, reason := range []string{"missing", "invalid"} {
+		authRejected.WithLabelValues(reason)
+	}
 }
 
 type statusRecorder struct {

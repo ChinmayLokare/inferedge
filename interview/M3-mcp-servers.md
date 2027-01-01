@@ -63,6 +63,20 @@
 
 ✅ **Check:** the fake API recorded zero writes after the refused calls. Why check that, when the tool already returned "refused"? *(A refusal message proves what the tool said, not what it did. The gate is about actions, so the test checks the requests that actually left the server.)*
 
+## Step 5: bench-mcp, load on demand in staging 🟡 (branch `m3-bench-mcp`)
+
+🎯 **Goal:** Autopilot's experiment step (M4) can replay an incident's load shape against staging, with and without a fix, and read back the numbers.
+
+- **Two tools:** `run(profile)` starts a run and returns a `run_id` at once; `result(run_id)` returns status and numbers per phase and in total (sent, by status, error rate, p50/p95/p99).
+- **A profile is a load shape:** phases of seconds and requests per second, plus text length and how many repeats (cache hits). **Texts are synthetic**, built from a fixed vocabulary, so no user text is ever replayed.
+- **Limits:** at most 100 RPS, 300 s and one run at a time. A profile over a limit is refused whole.
+- **The caller can't pick the target:** it is the staging gateway named in config, and the server won't start if the URL points anywhere else (production's gateway included).
+- **The kill switch stops a run:** it is read every second during a run, and an unreadable switch also stops it.
+- **Built on the Python SDK 2.x,** where `FastMCP` became `MCPServer`. I read the installed SDK instead of coding from memory.
+- **Checked for real:** the server ran a 5 s, 10 RPS profile against the Compose gateway and reported it per phase. That run found Problem 6.
+
+✅ **Check:** why is the target URL config and not a tool argument? *(Then no prompt, bug or injected text can point the load at production. The only way to change the target is to change the deployment, which goes through review.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝
@@ -94,6 +108,14 @@
 - **What happened:** the first change-point search measured noise from what was left after one split. For a series that goes up and comes back down (1 → 5 → 1), any single split leaves the other level mixed into one side, so every split looked like noise, and none was found. The test for this case failed.
 - **Fix:** estimate noise once per series from the differences between neighbouring samples, using the median (robust to the one big jump), and choose the split with the standard weighted (CUSUM) statistic. The up-then-down test now finds both changes, and flat or noisy series still find none.
 - **Lesson:** the incident shapes that matter (a spike, a step, a step back) each need their own test case.
+
+### Problem 6: Prometheus couldn't see the first burst of deadline drops 👻
+
+- **What happened:** bench-mcp's first real run got 16 `503`s out of 50 at 10 RPS, on a laptop paging hard. The gateway's own counter said 16 deadline drops, but `increase()` in Prometheus said 0.
+- **Why:** the counter's series didn't exist until the first drop, and it appeared already at 16. `rate()` and `increase()` need an earlier sample, so the burst that creates a series is invisible. This was in the code since M1, and unseen because the benchmark reads its own numbers, not Prometheus's.
+- **Why it matters:** in M4, prometheus-mcp is how agents see incidents. After a restart, the first spike of deadline drops or rejections would be missing, and an agent could rule out `capacity` wrongly.
+- **Fix:** the gateway and worker create every known label combination at 0 when they start. 12 deadline-drop series now sit at 0 in Prometheus before any traffic. It's startup-only code, so it wasn't re-benchmarked.
+- **Lesson:** test the tools agents will read with a real incident, not only with fakes. The fake Prometheus in the tests always had full series.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

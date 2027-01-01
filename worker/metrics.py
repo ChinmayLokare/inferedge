@@ -35,6 +35,11 @@ DEADLINE_DROPPED_TOTAL = Counter(
     "Requests dropped because their deadline passed before inference",
     ["lane", "stage"],
 )
+# Create every lane and stage at 0 now: a series born at its first value is
+# invisible to rate() and increase() for that first burst (M3 Problem 6).
+for _lane in ("interactive", "bulk"):
+    for _stage in ("arrival", "queue", "too_late"):
+        DEADLINE_DROPPED_TOTAL.labels(lane=_lane, stage=_stage)
 
 # New in M1 step 7 (lanes), names from design.md section 7.10.
 LANE_QUEUE_DEPTH = Gauge(

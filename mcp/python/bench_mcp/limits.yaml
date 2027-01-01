@@ -1,0 +1,15 @@
+# bench-mcp limits (design.md 8.8): staging only, at most 100 RPS and 300 s,
+# one run at a time. The target isn't an argument: it is the staging gateway
+# named in STAGING_GATEWAY_URL, checked at startup.
+max_rps: 100
+max_seconds: 300
+max_phases: 10
+max_texts_per_request: 16
+max_words: 200
+max_concurrency: 512   # requests in flight; above this a scheduled request is counted as not sent
+keep_results: 20
+# Host names the target URL may have (staging's gateway Service).
+allowed_target_hosts:
+  - gateway.inferedge-staging
+  - gateway.inferedge-staging.svc
+  - gateway.inferedge-staging.svc.cluster.local

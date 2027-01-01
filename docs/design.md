@@ -545,6 +545,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 
 **Built in M3 step 4:** `k8s-mcp` in [mcp/go/k8s-mcp/](../mcp/go/k8s-mcp/) ([ADR-0013](adr/0013-mcp-permission-design.md)). Differences from the table above: `history` takes a namespace; `get` and `history` also read Argo Rollouts; the writes take an optional `namespace` that must be `inferedge-staging`; `patch_config` restarts the Deployments that read the key, so RBAC must also allow patching the staging gateway Deployment (it reads `ADMISSION_LIMIT`). `raise_memory_limit` and `rollback_model` have no tool yet.
 
+**Built in M3 step 5:** `bench-mcp` in [mcp/python/bench_mcp/](../mcp/python/bench_mcp/), on the Python SDK 2.4.1 (`MCPServer`). `run` returns a `run_id` at once and the run continues in the background; `result` gives per-phase and total numbers. The load target is not an argument: it is the staging gateway named in `STAGING_GATEWAY_URL`, checked at startup. The kill switch is re-read every second during a run, and stops it.
+
 **Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
 
 ### 8.9 Failure handling

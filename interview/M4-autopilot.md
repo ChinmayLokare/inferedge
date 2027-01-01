@@ -102,6 +102,25 @@
 
 ✅ **Check:** why must a finished worker not re-run after a crash? *(Each run costs model calls, and a second run could disagree with the first. Reusing the saved finding keeps the incident's evidence and spending consistent.)*
 
+## Step 7: choose the fix, prove it in staging 🔴 (branch `m4-experiment`)
+
+🎯 **Goal:** turn a confident diagnosis into a fix that has been shown to work, all in plain code.
+
+- **The fix comes from data, not the model:**
+  - `config_regression`: compare production's live config with git; if exactly one fix-menu key differs, revert it to git's value (for the running example, `MAX_WAIT_MS` back to `0`);
+  - `capacity`: enough workers for the peak offered load (up to 4);
+  - `worker_health`: only with OOMKilled evidence, double the memory limit up to 2 GiB;
+  - anything else: escalate.
+- **Staging first reproduces the problem:** staging runs healthy defaults, so it first takes production's value of whatever the fix changes. Then: two baseline runs, the fix, two runs with the fix.
+- **Staging always goes back:** in a `finally` block, each changed thing returns straight to its original value, even if a run is stopped by the kill switch mid-way.
+- **The re-check (design 8.6), all required:**
+  - staging meets the SLO with the fix;
+  - the improvement is bigger than the gap between repeat runs;
+  - the error rate doesn't rise.
+- **Checked live:** a real experiment on staging (four bench runs, scale to 2 workers and back) took 164 s and left staging as it was. With no real problem in production, the re-check **refused**: a 1 ms improvement against a 35 ms gap between the two baseline runs. A naive "is it faster?" check would have passed it.
+
+✅ **Check:** why compare the improvement with the gap between repeat runs, instead of just "is p95 lower"? *(On this laptop, two identical runs differed by 35 ms. An "improvement" smaller than that is noise. The fix must beat the noise to count.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: production had silently stopped following git 🔌
@@ -118,6 +137,19 @@
 - **Why it matters:** per-stage drops are how a human, and soon Autopilot, tell "the gateway gave up" from "the worker dropped it". Misattributed drops point an investigation at the wrong component.
 - **Fix:** also check whether the deadline time has passed (`grpcCallError`). A new test sets up exactly that moment; it fails with the old check and passes with the new one. This changes only which stage an error is counted under.
 - **Lesson:** a flaky test can be a real bug. And keep the full output of `make check` in a file, so a flake can be named.
+
+### Problem 3: the fix would have stayed in staging 🧹
+
+- **What happened:** the first version undid only what it changed to reproduce production's state. When staging already matched production (the same number of workers), nothing was recorded, so the fix itself (`scale 2`) would have stayed in staging, and every later experiment would start from the wrong state. A test that checks staging after the experiment caught it.
+- **Fix:** the fix records its own undo (staging's value just before it), and the restore sends each changed thing straight back to its original value, in one step.
+- **Lesson:** "leave it as you found it" needs a test that looks at the place afterwards, not only at the result.
+
+### Problem 4: a 3-second wait wasn't enough on a paging laptop ⏳
+
+- **What happened:** `make check` failed one cluster test, "autopilot reaches k8s-mcp" (blocked), with the laptop paging at over 9,000 pages/s. Run alone, it passed.
+- **Why:** M3 Problem 9 again. k3s registers a new pod with the network policies a moment after it starts, and under heavy paging that moment was longer than the probe's fixed 3-second wait.
+- **Fix:** probes retry up to 3 times, 3 s apart. An allowed path gets time to register; a blocked path must stay blocked on every try, so the check isn't weakened.
+- **Lesson:** a fixed sleep in a test encodes an assumption about machine speed. Retry with a bound instead.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

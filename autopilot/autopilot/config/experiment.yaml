@@ -1,0 +1,17 @@
+# The experiment and re-check (design.md 8.6). Plain code; these are its knobs.
+run_seconds: 45            # one bench-mcp run; 4 runs per experiment (baseline, fix, each twice)
+min_rps: 5                 # the incident's load, clamped to bench-mcp's limits
+max_rps: 100
+settle_seconds: 20         # after staging's pods are ready, before measuring
+rollout_timeout_seconds: 240
+poll_seconds: 5
+# Staging meets the SLO (prometheus/rules/gen_slo_rules.py): 99% of successful
+# interactive requests under 200 ms, and at most 0.5% answered with a 5xx.
+slo:
+  p99_ms: 200
+  max_5xx_rate: 0.005
+# "Error rate does not rise": the fix's error rate may exceed the baseline's
+# by at most this much.
+error_rate_tolerance: 0.01
+# scale_workers: workers needed = offered texts/s / this (KEDA's target, M2).
+texts_per_second_per_worker: 70

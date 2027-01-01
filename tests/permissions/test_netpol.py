@@ -38,11 +38,17 @@ def _kubectl(*args: str, timeout: float = 90) -> subprocess.CompletedProcess[str
 def from_new_pod(namespace: str, url: str) -> str:
     """HTTP status seen by a fresh curl pod in namespace, or "blocked".
 
-    The pod waits 3 s first: k3s's policy controller adds a new pod's address
-    to the allowed sources a moment after it starts, so a connection made at
-    once can be dropped even when it is allowed (M3 Problem 9)."""
+    k3s's policy controller adds a new pod's address to the allowed sources a
+    moment after it starts, so a connection made at once can be dropped even
+    when it is allowed (M3 Problem 9); on a paging laptop that moment can
+    exceed 3 s (M4 Problem 4)."""
     name = "netprobe-" + secrets.token_hex(3)
-    script = f"sleep 3; curl -s -o /dev/null -w '%{{http_code}}' -m 4 {url}"
+    # Up to 3 tries, 3 s apart: an allowed path may need a few seconds on a
+    # loaded node; a blocked path must stay blocked on every try (M4 Problem 4).
+    curl = f"curl -s -o /dev/null -w '%{{http_code}}' -m 4 {url}"
+    script = (
+        f'sleep 3; for i in 1 2 3; do c=$({curl}); [ "$c" != 000 ] && break; sleep 3; done; echo $c'
+    )
     r = _kubectl(
         "run",
         name,

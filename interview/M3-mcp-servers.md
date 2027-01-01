@@ -2,7 +2,7 @@
 
 > **One sentence:** agents get tools through four MCP servers (metrics, Kubernetes, load runs and the platform's own API), and what a caller may do is enforced twice: by the servers' own checks and by Kubernetes RBAC, never by a prompt. Tests on the live cluster show every write outside staging is refused at both levels.
 
-**Status:** ✅ Done 2027-01-01 (10 steps, branches `m3-guard` to `m3-gate`; gate report [bench/reports/m3-gate.md](../bench/reports/m3-gate.md)). Not merged yet.
+**Status:** ✅ Done 2027-01-01 (10 steps, branches `m3-guard` to `m3-gate`; gate report [bench/reports/m3-gate.md](../bench/reports/m3-gate.md)); merged to `main` 2027-01-01.
 **Reading time:** about 30 minutes. Every level ends with a ✅ check.
 
 ## 🧭 Levels

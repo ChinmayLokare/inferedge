@@ -74,7 +74,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 | M0 Baseline and skeleton | ✅ done 2026-12-27; merged to `main` 2026-12-29 |
 | M1 Fix and measure | ✅ done 2026-12-29; merged to `main` 2026-12-29 (fast-forward through the 11 step branches) |
 | M2 Adaptive platform | ✅ done 2026-12-31 (11 steps; step 4 dropped by measurement, ADR-0011); merged to `main` 2026-12-31 (fast-forward) |
-| M3 MCP servers | ✅ done 2027-01-01 (10 steps, branches `m3-guard` to `m3-gate`); not merged yet |
+| M3 MCP servers | ✅ done 2027-01-01 (10 steps); merged to `main` 2027-01-01 (fast-forward) |
 | M4 to M6 | not started |
 
 - **Deployed:** the k3d cluster `inferedge` is running (Compose stack stopped to save memory): production on Argo CD from `main` (M2 chart and `:local` images), staging from `make staging` (M3 chart, `:staging` images), and the four MCP servers in `autopilot` from `make mcp-deploy` with RBAC and NetworkPolicies. Stop it with `k3d cluster stop inferedge`; `docker compose up -d` brings Compose back for benchmarks.

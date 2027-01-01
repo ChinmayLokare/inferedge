@@ -1,0 +1,41 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+# The runner reaches only its MCP servers, Postgres, DNS and HTTPS outside the cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: autopilot-egress
+spec:
+  podSelector: {matchLabels: {app: autopilot}}
+  policyTypes: [Ingress, Egress]
+  ingress: []                     # nothing calls the runner
+  egress:
+    - to:
+        - podSelector: {matchLabels: {part-of: inferedge-mcp}}
+      ports: [{port: 8090, protocol: TCP}, {port: 8091, protocol: TCP}, {port: 8092, protocol: TCP}, {port: 8093, protocol: TCP}]
+    - to:
+        - podSelector: {matchLabels: {app: autopilot-postgres}}
+      ports: [{port: 5432, protocol: TCP}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [{{ $np.podCIDR }}, {{ $np.serviceCIDR }}]
+      ports: [{port: 443, protocol: TCP}]
+---
+# Only the runner reaches Postgres.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: autopilot-postgres-ingress
+spec:
+  podSelector: {matchLabels: {app: autopilot-postgres}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: autopilot}}
+      ports: [{port: 5432, protocol: TCP}]
+{{- end }}

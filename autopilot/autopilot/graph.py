@@ -248,7 +248,11 @@ def build_graph(deps: Deps, checkpointer: Any = None) -> Any:
         return update
 
     async def change(state: IncidentState) -> dict[str, Any]:
-        return {"pr_url": await deps.open_change(state), "status": "awaiting_review"}
+        try:
+            url = await deps.open_change(state)
+        except Exception as exc:  # noqa: BLE001 - no PR means a human takes over
+            return {"escalation_reason": f"couldn't open the pull request: {str(exc)[:300]}"}
+        return {"pr_url": url, "status": "awaiting_review"}
 
     def await_review(state: IncidentState) -> dict[str, Any]:
         """Pause until the PR is merged or closed (design.md 8.7). The runner
@@ -302,7 +306,9 @@ def build_graph(deps: Deps, checkpointer: Any = None) -> Any:
     g.add_conditional_edges("judge", after_judge, ["propose", "plan", "escalate"])
     g.add_conditional_edges("propose", route_or_escalate("experiment"), ["experiment", "escalate"])
     g.add_conditional_edges("experiment", route_or_escalate("change"), ["change", "escalate"])
-    g.add_edge("change", "await_review")
+    g.add_conditional_edges(
+        "change", route_or_escalate("await_review"), ["await_review", "escalate"]
+    )
     g.add_conditional_edges(
         "await_review", lambda s: "outcome" if s.outcome == "merged" else END, ["outcome", END]
     )

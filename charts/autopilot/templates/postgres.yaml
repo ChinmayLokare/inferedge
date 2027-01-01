@@ -1,0 +1,51 @@
+# The checkpoint database (design.md 8.1; open question 3): one small Postgres.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: autopilot-postgres
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: {{ .Values.postgresStorage }}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autopilot-postgres
+  labels: {app: autopilot-postgres}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: autopilot-postgres}
+  template:
+    metadata:
+      labels: {app: autopilot-postgres}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 70, runAsGroup: 70, fsGroup: 70}
+      containers:
+        - name: postgres
+          image: {{ .Values.images.postgres }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: POSTGRES_USER, value: autopilot}
+            - {name: POSTGRES_DB, value: autopilot}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: postgres-password}}
+          ports: [{containerPort: 5432}]
+          readinessProbe: {exec: {command: ["pg_isready", "-U", "autopilot"]}, periodSeconds: 5, timeoutSeconds: 3}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources: {{- toYaml .Values.resources.postgres | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: autopilot-postgres}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: autopilot-postgres
+spec:
+  selector: {app: autopilot-postgres}
+  ports: [{port: 5432, targetPort: 5432}]

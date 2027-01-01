@@ -129,3 +129,16 @@ def test_mcp_calls() -> None:
         assert (
             "namespace" not in call.args
         )  # staging is the server's default; no fix names a namespace
+
+
+def test_limits_path_from_the_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """In the image, k8s-mcp's limits come from AUTOPILOT_K8S_LIMITS (M4 Problem 7)."""
+    copy = tmp_path / "k8s-limits.yaml"
+    copy.write_text(
+        (REPO / "mcp/go/k8s-mcp/limits.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    monkeypatch.setenv("AUTOPILOT_K8S_LIMITS", str(copy))
+    assert load_menus().config_ranges == MENUS.config_ranges
+    monkeypatch.setenv("AUTOPILOT_K8S_LIMITS", str(tmp_path / "missing.yaml"))
+    with pytest.raises(FileNotFoundError):
+        load_menus()

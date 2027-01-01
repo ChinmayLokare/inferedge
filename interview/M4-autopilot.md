@@ -139,6 +139,23 @@
 
 ✅ **Check:** what happens if the PR is merged but the canary rolls back? *(The graph escalates with "the canary was rolled back". Argo Rollouts has already put the old version back; a human decides what to do next.)*
 
+## Step 9: Autopilot in the cluster 🟠 (branch `m4-deploy`)
+
+🎯 **Goal:** Autopilot runs on its own: it notices a firing alert, handles the incident, and picks it up again after a restart.
+
+- **Real models behind the same interface:** Claude Haiku 5.5 (with Sonnet 5.6 as fallback) through `langchain-anthropic`, using Anthropic's JSON-schema structured output, which works with thinking on. It's the only module that imports LangChain.
+- **The runner:**
+  - polls `active_alerts` every 30 s; a firing `page` alert starts an incident, at most one per alert;
+  - checks each paused incident's PR every minute: merged or closed resumes it, 24 h abandons it;
+  - after a restart, finds paused incidents in Postgres; one crashing incident doesn't stop the others.
+- **Least privilege again:**
+  - no Kubernetes token or RBAC at all: every action goes through the MCP servers with role tokens;
+  - its network policy allows only the MCP servers, Postgres, DNS and HTTPS out;
+  - checked from the pod: Anthropic and GitHub reachable, **the gateways blocked**.
+- **Deployed:** running in `autopilot`, polling prometheus-mcp, with its checkpoint tables in Postgres. The Anthropic key and GitHub token aren't set yet, so today an incident would escalate to the log; they're for the gate.
+
+✅ **Check:** why does Autopilot have no Kubernetes permissions of its own? *(Everything it may do is already defined, limited and audited in the MCP servers. A second path with its own credentials would bypass the menus, the kill switch and the audit log.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: production had silently stopped following git 🔌
@@ -180,6 +197,21 @@
 
   Staging has it now. Production gets it when M4 is merged, because Argo CD follows `main`. Production recovered on its own once memory freed up.
 - **Lesson:** a liveness probe that's stricter than the slowest healthy response turns a slow node into an outage. This is the kind of fault Autopilot's `worker_health` hypothesis is for.
+
+### Problem 6: my Makefile edit deleted six documented targets 🗑️
+
+- **What happened:** in step 1, I rewrote `make deploy` by replacing everything from `deploy:` down to the KEDA section. The M3 targets lived in between, so `make staging`, `mcp-tokens`, `mcp-images`, `mcp-deploy`, `mcp-kill` and `mcp-unkill` vanished, along with the helper they used. Nothing failed: no test runs `make`, and CLAUDE.md still documented them. I noticed eight steps later, adding `autopilot-deploy`.
+- **Fix:** restored the block byte-for-byte from `main`, and added a test that every `make <target>` in CLAUDE.md's command blocks exists in the Makefile. Run against step 1's Makefile, it fails.
+- **Lesson:** an edit that replaces a range must be checked for what the range contained. A cheap doc-vs-code test catches this class of slip.
+
+### Problem 7: the image lacked a file the tests read from the repo 📦
+
+- **What happened:** the first Autopilot pod crashed: the menus read k8s-mcp's `limits.yaml` from its place in the repo, which the image didn't contain. All tests had passed, because they run inside the repo.
+- **Fix:**
+  - the image is built from the repo root and copies the file in, and `AUTOPILOT_K8S_LIMITS` points to it (it stays one file, so the two can't drift);
+  - a new allow-list `.dockerignore` keeps root-context builds from shipping `.venv`, `secrets/` and the rest;
+  - a test covers the env-var path.
+- **Lesson:** "tests pass" and "the image runs" are different claims. Start the image before calling a deploy step done.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

@@ -1,0 +1,22 @@
+# Autopilot in the autopilot namespace, next to the MCP servers (make
+# autopilot-deploy). Secrets (role tokens, the Postgres password, and the
+# optional Anthropic key and GitHub token) come from the git-ignored secrets/
+# folder through scripts/autopilot_secret.py, never from this chart.
+images:
+  autopilot: inferedge-autopilot:local
+  postgres: postgres:17.12-alpine
+
+modelProfile: default            # autopilot/autopilot/config/models.yaml
+secret: autopilot-secrets
+
+resources:
+  autopilot: {requests: {cpu: 50m, memory: 128Mi}, limits: {cpu: 500m, memory: 384Mi}}
+  postgres: {requests: {cpu: 20m, memory: 48Mi}, limits: {cpu: 250m, memory: 192Mi}}
+postgresStorage: 256Mi
+
+# Egress: the MCP servers, Postgres, DNS, and HTTPS outside the cluster
+# (Anthropic's API, GitHub). k3s's pod and service ranges are excluded.
+networkPolicy:
+  enabled: true
+  podCIDR: 10.42.0.0/16
+  serviceCIDR: 10.43.0.0/16

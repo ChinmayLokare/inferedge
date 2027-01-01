@@ -25,7 +25,8 @@ class Usage:
 
 
 class LLM(Protocol):
-    name: str
+    @property
+    def name(self) -> str: ...
 
     async def structured(
         self, system: str, user: str, schema: type[BaseModel]

@@ -1,0 +1,22 @@
+# Build context for the images built from the repo root (worker, autopilot).
+# An allow-list: everything is left out except what their Dockerfiles copy,
+# so .venv, secrets/, bench reports and model sources never reach Docker.
+*
+!worker
+!worker/**
+worker/tests
+**/__pycache__
+!models/registry.yaml
+!models/batch_table.yaml
+!model/minilm.onnx
+!model/minilm.onnx.data
+!model/tokenizer
+!model/tokenizer/**
+!model/reranker.onnx
+!model/reranker.onnx.data
+!model/reranker_tokenizer
+!model/reranker_tokenizer/**
+!autopilot/pyproject.toml
+!autopilot/autopilot
+!autopilot/autopilot/**
+!mcp/go/k8s-mcp/limits.yaml

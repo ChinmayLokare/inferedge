@@ -1,0 +1,44 @@
+# The runner: polls alerts through prometheus-mcp, runs incidents, opens PRs.
+# No Kubernetes rights at all: everything it does goes through the MCP servers.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: autopilot
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autopilot
+  labels: {app: autopilot}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}      # one runner: at most one incident per alert
+  selector:
+    matchLabels: {app: autopilot}
+  template:
+    metadata:
+      labels: {app: autopilot}
+    spec:
+      serviceAccountName: autopilot
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: autopilot
+          image: {{ .Values.images.autopilot }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: AUTOPILOT_MODEL_PROFILE, value: {{ .Values.modelProfile | quote }}}
+            - name: MCP_TOKEN_WORKER
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: mcp-token-worker}}
+            - name: MCP_TOKEN_EXPERIMENT
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: mcp-token-experiment}}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: postgres-password}}
+            - {name: AUTOPILOT_POSTGRES_URL, value: "postgresql://autopilot:$(PGPASSWORD)@autopilot-postgres:5432/autopilot"}
+            - name: ANTHROPIC_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: anthropic-api-key, optional: true}}
+            - name: AUTOPILOT_GITHUB_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ .Values.secret }}, key: github-token, optional: true}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {{- toYaml .Values.resources.autopilot | nindent 12 }}

@@ -7,12 +7,13 @@ models:
   default:
     provider: anthropic
     model: claude-haiku-5-5
-    max_tokens: 2048
+    max_tokens: 4096        # thinking tokens count toward it (adaptive thinking is on by default)
+    fallback: comparison    # used if the provider call fails (design.md 8.9: .with_fallbacks())
     price: {input: 0.10, output: 0.50, input_long: 0.50, output_long: 2.50, long_above_tokens: 100000}
   comparison:
     provider: anthropic
     model: claude-sonnet-5-6
-    max_tokens: 2048
+    max_tokens: 4096
     price: {input: 2.00, output: 10.00}
   local:
     provider: ollama

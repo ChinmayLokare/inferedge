@@ -1,0 +1,6 @@
+apiVersion: v2
+name: autopilot
+description: Autopilot, InferEdge's on-call agent, and its checkpoint database (design.md section 8, M4)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

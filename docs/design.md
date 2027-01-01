@@ -381,6 +381,8 @@ flowchart LR
   - `ChatOllama` for local development and nightly CI.
   - `.with_fallbacks()` for provider outages.
 
+**Built in M4 step 9:** Autopilot runs in the `autopilot` namespace ([charts/autopilot](../charts/autopilot/)) with a Postgres checkpointer and no Kubernetes rights: everything it does goes through the MCP servers, and its NetworkPolicy allows only them, Postgres, DNS and HTTPS to Anthropic and GitHub. A runner starts incidents from `active_alerts` (polled every 30 s, `page` severity only, one open incident per alert) and resumes them when their PR is merged or closed.
+
 ### 8.2 State and schemas
 
 All agent inputs and outputs are Pydantic models. LLM nodes return structured output, which is validated, then repaired once if invalid.

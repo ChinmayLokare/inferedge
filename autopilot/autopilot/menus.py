@@ -6,6 +6,7 @@ ranges, and the single MCP call that applies it in staging.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -110,9 +111,11 @@ def load_menus(config: Path = CONFIG, k8s_limits: Path | None = None) -> Menus:
         for k, v in h.items()
     }
     f = yaml.safe_load((config / "fixes.yaml").read_text(encoding="utf-8"))
-    limits_path = (
-        k8s_limits or Path(__file__).resolve().parents[2] / "mcp" / "go" / "k8s-mcp" / "limits.yaml"
-    )
+    # In the image the file is copied in (AUTOPILOT_K8S_LIMITS); in the repo
+    # it's k8s-mcp's own, so the two can't drift.
+    repo_copy = Path(__file__).resolve().parents[2] / "mcp" / "go" / "k8s-mcp" / "limits.yaml"
+    env_path = os.environ.get("AUTOPILOT_K8S_LIMITS", "")
+    limits_path = k8s_limits or (Path(env_path) if env_path else repo_copy)
     keys = yaml.safe_load(limits_path.read_text(encoding="utf-8"))["config"]["keys"]
     ranges = {
         k: ({"int": [v["min"], v["max"]]} if v["type"] == "int" else {"enum": v["values"]})

@@ -116,7 +116,7 @@ make deploy HELM_ARGS="--set llm.enabled=false --set tracing.enabled=false"   # 
 make argo                      # Argo Rollouts + Argo CD core (pinned) on k3d; the cluster then follows charts/inferedge + values-k3d.yaml from git
 make staging                   # staging copy in inferedge-staging (Helm, images :staging; not Argo CD, because k8s-mcp changes it)
 make mcp-deploy                # the 4 MCP servers in namespace autopilot (builds images, Secrets from secrets/; k3d only)
-make mcp-kill                  # emergency: every MCP write tool refuses at once; make mcp-deploy turns writes back on
+make mcp-kill                  # emergency: every MCP write tool refuses at once; make mcp-unkill turns writes back on (Helm does not)
 make lint                      # gofmt, go vet, golangci-lint, ruff check, ruff format --check
 make fmt                       # format Go and Python in place
 make typecheck                 # Pyright

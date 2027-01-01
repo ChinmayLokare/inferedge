@@ -551,6 +551,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 
 **Built in M3 step 7:** staging (`inferedge-staging`, [values-staging.yaml](../charts/inferedge/values-staging.yaml), installed by `make staging`) and the four servers in `autopilot` ([charts/mcp](../charts/mcp/), `make mcp-deploy`). Staging's images have their own tag, so deploying staging never changes what production runs. Before step 8's RBAC, the cluster already denied by default: k8s-mcp got `rbac_forbidden` and bench-mcp's `run` was refused as `kill_switch_unreadable`.
 
+**Built in M3 step 8:** the RBAC in [charts/mcp/templates/rbac.yaml](../charts/mcp/templates/rbac.yaml), as described below plus: the servers with write tools may `get` only the `mcp-kill-switch` ConfigMap in `autopilot`; k8s-mcp may also patch the staging **gateway** Deployment (restart after `ADMISSION_LIMIT`) and read Rollouts; nothing is cluster-wide. [tests/permissions/test_rbac.py](../tests/permissions/test_rbac.py) checks 3,168 SubjectAccessReviews against the allow list and sends real requests with k8s-mcp's own token, all `dryRun=All`.
+
 **Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
 
 ### 8.9 Failure handling

@@ -15,7 +15,7 @@ GO_MODULES := gateway mcp/go
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev api-keys mcp-tokens staging mcp-images mcp-deploy mcp-kill model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev api-keys mcp-tokens staging mcp-images mcp-deploy mcp-kill mcp-unkill model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -99,9 +99,15 @@ mcp-deploy: mcp-images ## MCP servers in the autopilot namespace (k3d only); Sec
 	helm upgrade --install mcp charts/mcp -n autopilot --wait --timeout 5m $(HELM_ARGS)
 	kubectl rollout restart -n autopilot deploy/prometheus-mcp deploy/k8s-mcp deploy/bench-mcp deploy/inferedge-mcp
 
-mcp-kill: ## Emergency: every MCP write tool refuses at once (kill switch off); undo with make mcp-deploy
+mcp-kill: ## Emergency: every MCP write tool refuses at once (kill switch off); undo with make mcp-unkill
 	$(K3D_ONLY)
 	kubectl patch configmap mcp-kill-switch -n autopilot --type merge -p '{"data":{"writes_enabled":"false"}}'
+
+# Helm doesn't undo mcp-kill: the chart's value is "true" in both the old and
+# the new release, so Helm sees no change to apply (M3 Problem 8).
+mcp-unkill: ## Turn MCP write tools back on after make mcp-kill
+	$(K3D_ONLY)
+	kubectl patch configmap mcp-kill-switch -n autopilot --type merge -p '{"data":{"writes_enabled":"true"}}'
 
 KEDA_VERSION := 2.21.2
 keda: ## Install KEDA (pinned) on the local k3d cluster; then make deploy HELM_ARGS="--set keda.enabled=true"

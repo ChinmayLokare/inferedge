@@ -1,0 +1,83 @@
+# RBAC for the MCP servers (design.md 8.8 and section 9, M3 step 8).
+# Roles only (no ClusterRoles), each naming its objects where it can.
+
+# 1. Servers with write tools may read the kill switch, and nothing else here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp-read-kill-switch
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [mcp-kill-switch]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mcp-read-kill-switch
+  namespace: {{ .Release.Namespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: mcp-read-kill-switch}
+subjects:
+  {{- range list "k8s-mcp" "bench-mcp" "inferedge-mcp" }}
+  - {kind: ServiceAccount, name: {{ . }}, namespace: {{ $.Release.Namespace }}}
+  {{- end }}
+{{- range .Values.rbac.readNamespaces }}
+---
+# 2. k8s-mcp reads (get, logs, history) in {{ . }}. Never Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: k8s-mcp-read
+  namespace: {{ . }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, configmaps]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get, list]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k8s-mcp-read
+  namespace: {{ . }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: k8s-mcp-read}
+subjects:
+  - {kind: ServiceAccount, name: k8s-mcp, namespace: {{ $.Release.Namespace }}}
+{{- end }}
+---
+# 3. k8s-mcp writes (patch_config, scale), only in {{ .Values.rbac.writeNamespace }},
+# only on these named objects.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: k8s-mcp-write
+  namespace: {{ .Values.rbac.writeNamespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ .Values.rbac.configMap }}]
+    verbs: [patch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: {{ toJson .Values.rbac.restartDeployments }}
+    verbs: [patch]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [{{ .Values.rbac.scaleDeployment }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: k8s-mcp-write
+  namespace: {{ .Values.rbac.writeNamespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: k8s-mcp-write}
+subjects:
+  - {kind: ServiceAccount, name: k8s-mcp, namespace: {{ .Release.Namespace }}}

@@ -101,6 +101,25 @@
 
 ✅ **Check:** why did bench-mcp refuse its first run on the cluster, when its token and role were right? *(Its ServiceAccount couldn't read the kill switch yet (no RBAC), and an unreadable kill switch means "no writes". That is the fail-closed rule working before anyone wrote a permission for it.)*
 
+## Step 8: RBAC, the second lock 🔴 (branch `m3-rbac`)
+
+🎯 **Goal:** even a k8s-mcp with a bug can't write outside staging, because Kubernetes itself says no.
+
+- **Least privilege, only Roles** (nothing cluster-wide):
+  - the servers with write tools may read exactly one object: the kill switch;
+  - k8s-mcp may read workloads, pods, logs and config in `inferedge` and `inferedge-staging`, never Secrets;
+  - k8s-mcp may write only three named things in staging: the `inferedge-config` ConfigMap, the `worker` and `gateway` Deployments (restarts) and the worker's replica count.
+- **The two locks can't drift apart:** a Go test compares the chart's RBAC values with k8s-mcp's `limits.yaml`. Removing `gateway` from one makes it fail.
+- **Checked against the live cluster** ([tests/permissions/test_rbac.py](../tests/permissions/test_rbac.py)):
+  - 3,168 "may this account do X?" questions (SubjectAccessReviews) match the allow list exactly;
+  - no account may do anything cluster-wide;
+  - real requests with k8s-mcp's own short-lived token, **always dry-run**, so even broken RBAC can't change anything: the running example's incident in production (`MAX_WAIT_MS=500`) → 403, reading a Secret → 403, changing the kill switch → 403, granting itself `admin` → 403; the same fix in staging → allowed.
+- **The suite fails without the RBAC:** run before the Roles existed, it failed, as it should.
+- **The running example, end to end on the cluster:** as `experiment`, k8s-mcp set staging's `MAX_WAIT_MS` to 500 and back to 0, restarting the worker each time. The same change in production was refused by the server (`namespace_not_allowed`), and production's value stayed 0.
+- **The emergency brake works at once:** with `make mcp-kill`, `scale` and bench `run` answered `writes_disabled`; reads kept working.
+
+✅ **Check:** why run the real requests as `dryRun=All`? *(A dry run is authorized exactly like a real write but changes nothing. If RBAC were wrong, the test would report it without doing the damage it checks for.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝
@@ -146,6 +165,13 @@
 - **What nearly happened:** production on k3d follows `main` through Argo CD, and `main`'s chart (M2) runs `inferedge-gateway:local` with no API keys. Importing the new M3 gateway under that same tag would have replaced production's gateway with one that refuses to start without its keys file.
 - **Caught in planning:** staging uses its own tag, `:staging`, and `make staging` never touches `:local`. A CLAUDE.md gotcha records it.
 - **Lesson:** a mutable tag shared by two environments is a hidden link between them. Staging must not be able to change production, even by accident.
+
+### Problem 8: Helm didn't release the emergency brake 🛑
+
+- **What happened:** after `make mcp-kill` set the kill switch to `"false"`, I ran `helm upgrade` expecting it to put back the chart's `"true"`. It didn't. Helm only applies what changed between its own last release and the new one, and the value was `"true"` in both, so it saw nothing to do.
+- **Why it matters:** the Makefile's help text said "undo with make mcp-deploy". An operator following it would think writes were back on while they were still off, or, the dangerous way round, assume a deploy resets a kill.
+- **Fix:** an explicit `make mcp-unkill`, and corrected help text, chart comment and CLAUDE.md.
+- **Lesson:** a change made outside Helm isn't undone by Helm. Test the way back, not only the emergency itself.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

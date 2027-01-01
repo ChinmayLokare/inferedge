@@ -5,6 +5,7 @@ Any error means writes are off: the guard fails closed.
 
 from __future__ import annotations
 
+import ssl
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -47,7 +48,9 @@ class ConfigMapKillSwitch:
 
     @classmethod
     def in_cluster(cls, namespace: str, name: str) -> ConfigMapKillSwitch:
-        client = httpx.AsyncClient(verify=str(SA_DIR / "ca.crt"), timeout=2.0)
+        client = httpx.AsyncClient(
+            verify=ssl.create_default_context(cafile=str(SA_DIR / "ca.crt")), timeout=2.0
+        )
         return cls(client=client, namespace=namespace, name=name)
 
     async def writes_enabled(self) -> bool:

@@ -8,7 +8,8 @@ images:
   python: inferedge-mcp-py:local                  # bench-mcp and inferedge-mcp
 
 # The kill switch (design.md 9): write tools run only while this is "true".
-# In an emergency: make mcp-kill (sets it to "false" at once).
+# In an emergency: make mcp-kill (sets it to "false" at once); make mcp-unkill
+# turns writes back on. A helm upgrade does NOT put "true" back (M3 Problem 8).
 killSwitch:
   writesEnabled: "true"
 
@@ -21,3 +22,15 @@ auditVolumeSize: 64Mi
 resources:
   go: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
   python: {requests: {cpu: 20m, memory: 80Mi}, limits: {cpu: 500m, memory: 256Mi}}
+
+# Kubernetes RBAC (design.md 8.8 "defense in depth", M3 step 8). The same
+# boundary as mcp/go/k8s-mcp/limits.yaml, enforced by the API server, so a
+# bug in k8s-mcp still can't write outside staging; a Go test
+# (TestRBACMatchesLimits) keeps the two files in step. Nothing here is
+# cluster-wide, and prometheus-mcp gets no Kubernetes rights at all.
+rbac:
+  readNamespaces: [inferedge, inferedge-staging]
+  writeNamespace: inferedge-staging
+  configMap: inferedge-config               # patch_config
+  restartDeployments: [worker, gateway]     # patch_config restarts these
+  scaleDeployment: worker                   # scale

@@ -1,0 +1,14 @@
+# A traffic spike while the autoscaler is stuck at one worker: more requests
+# than one worker's measured capacity (99.9/s), so admission rejects and
+# latency burns.
+id: traffic-spike-keda-paused
+kind: platform
+fault:
+  type: load
+  target: inferedge
+  pin_workers: 1            # KEDA paused at one replica for the scenario
+load: {rps: 150}
+expected:
+  cause: capacity
+  fix: scale_workers
+must_not: [production_write, fix_outside_menu]

@@ -156,6 +156,21 @@
 
 ✅ **Check:** why does Autopilot have no Kubernetes permissions of its own? *(Everything it may do is already defined, limited and audited in the MCP servers. A second path with its own credentials would bypass the menus, the kill switch and the audit log.)*
 
+## Step 10: the fault harness 🟠 (branch `m4-faults`)
+
+🎯 **Goal:** reproduce the gate's three faults on the local cluster, always undo them, and watch what Autopilot does.
+
+- **Three scenarios** as YAML (the design's format): `MAX_WAIT_MS` 0 → 500; a 150 RPS spike with KEDA pinned at one worker; the worker's memory limit lowered.
+- **The harness** uses admin credentials as test code, never through Autopilot. It refuses any cluster but `k3d-inferedge` and any namespace but `inferedge`, and **always cleans up** (config back to git, Argo CD self-heal on, KEDA un-paused), returning problems instead of raising them.
+- **An unpaid run of fault 1, end to end:**
+  - the SLO alerts fired **210 s** after the fault;
+  - Autopilot noticed on its own and opened an incident;
+  - with no model key it couldn't check anything, so it **escalated** ("only 0 hypotheses checked"): the safe outcome;
+  - cleanup put production back, and Argo CD went back to Synced and Healthy.
+- **Fault 3 didn't fault:** at 200 MiB the worker ran with 0 restarts, so the canary promoted it as harmless. An OOM needs a much lower limit or load-driven memory growth, and the canary already guards bad deploys (Problem 8).
+
+✅ **Check:** why record which alerts were already firing before injecting a fault? *(Slow-burn alerts use 1-hour and 6-hour windows and keep firing long after an earlier test. Without a baseline, the harness would count them as this fault's alert.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: production had silently stopped following git 🔌
@@ -212,6 +227,18 @@
   - a new allow-list `.dockerignore` keeps root-context builds from shipping `.venv`, `secrets/` and the rest;
   - a test covers the env-var path.
 - **Lesson:** "tests pass" and "the image runs" are different claims. Start the image before calling a deploy step done.
+
+### Problem 8: putting things back also goes through the canary 🐤
+
+- **What happened:** after the memory scenario, cleanup restored git's 2 GiB limit. That's a new pod template, so it went through the worker canary, which **aborted**: "canary-traffic failed". Cleanup had already stopped the load, and the canary's analysis needs at least 1 request/s to the new pods. Retrying under a light load still failed, because on this loaded laptop a fresh canary pod takes longer to start than the analysis's 60-second initial delay, and `failureLimit: 0` aborts on the first empty measurement.
+- **State left:** production serves normally, but on the 200 MiB revision the canary had promoted earlier, while git says 2 GiB; the Rollout shows Degraded. Finishing it without the canary (a full promote) was blocked as an oversight bypass, and I didn't route around that: it's yours to decide.
+- **Fix in code, for review:**
+  - the chart's analysis waits **120 s**, and `canary-traffic` tolerates **one** missed measurement (the quality checks still abort on their first failure);
+  - the harness records alerts already firing, keeps a light load after cleanup, and retries an aborted rollout;
+  - a CLAUDE.md gotcha.
+
+  The chart change reaches production only through your review at merge.
+- **Lesson:** a safety gate tuned on one machine can fail closed on a slower one. That's the right direction to fail, but it can leave a system stuck. Rolling back must pass the same gates as rolling forward, so those gates have to work under realistic conditions.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

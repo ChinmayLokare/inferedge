@@ -35,3 +35,6 @@ bench/tmp/
 # LLM weights (M2 step 7): fetched by model/fetch_llm.py, never committed
 models/llm/
 *.gguf
+
+# Scenario run records (M4 step 10) until M5 publishes results
+evals/results/

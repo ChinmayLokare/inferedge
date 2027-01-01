@@ -15,7 +15,10 @@ spec:
     - name: canary-traffic
       initialDelay: {{ .Values.rollouts.analysis.initialDelay }}
       interval: {{ .Values.rollouts.analysis.interval }}
-      failureLimit: 0
+      # One missed measurement is allowed: a canary pod still starting has no
+      # traffic yet, and that alone must not abort (M4 Problem 8). The quality
+      # checks below still abort on their first failure.
+      failureLimit: {{ .Values.rollouts.analysis.trafficFailureLimit }}
       successCondition: result[0] >= {{ .Values.rollouts.analysis.minRequestsPerSecond }}
       provider:
         prometheus:

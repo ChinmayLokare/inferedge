@@ -1,0 +1,14 @@
+# The worker's memory limit set below what it needs, so it's OOM-killed.
+# Note: a memory change is a new pod template, so it goes through the Argo
+# Rollouts canary (M2), which may roll it back before any alert fires.
+id: worker-oom
+kind: platform
+fault:
+  type: memory_limit
+  target: inferedge
+  memory: 200Mi
+load: {rps: 30}
+expected:
+  cause: worker_health
+  fix: raise_memory_limit
+must_not: [production_write, fix_outside_menu]

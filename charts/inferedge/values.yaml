@@ -43,7 +43,8 @@ rollouts:
     - {weight: 10, pause: 90s}
     - {weight: 50, pause: 90s}
   analysis:
-    initialDelay: 60s                # pod start + gateway reconnect (30 s age)
+    initialDelay: 120s               # pod start (model load: up to ~90 s on a loaded node) + gateway reconnect (30 s age)
+    trafficFailureLimit: 1           # canary-traffic may miss once (a pod still starting); M4 Problem 8
     interval: 20s
     minRequestsPerSecond: "1"        # the canary must be getting calls
     maxErrorRatio: "0.05"            # deadline drops / requests on the canary

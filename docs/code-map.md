@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2027-01-01 (M4 step 9, branch `m4-deploy`).
+Last checked against the code: 2027-01-01 (M4 step 10, branch `m4-faults`).
 
 ## 1. Services and their dependencies
 
@@ -201,6 +201,14 @@ The on-call agent (design.md section 8). Project [autopilot/pyproject.toml](../a
 | [autopilot/Dockerfile](../autopilot/Dockerfile) | Built from the repo root (`make autopilot-deploy`): the package plus k8s-mcp's `limits.yaml` as `/etc/autopilot/k8s-limits.yaml` (`AUTOPILOT_K8S_LIMITS`); root [.dockerignore](../.dockerignore) is an allow-list for the root-context images (worker, autopilot) |
 
 Tests ([autopilot/tests/](../autopilot/tests/)) also check the menus against the M3 servers: every template exists in prometheus-mcp, hypothesis tools are read-only for the `worker` role, fix ranges fit inside k8s-mcp's limits, and every fix's tool is allowed for `experiment`.
+
+### evals/ (M4 step 10; grows into the full suite in M5)
+
+| File | Entry points |
+|---|---|
+| [evals/scenarios/](../evals/scenarios/) | `config-max-wait-500` (config patch, 30 RPS; expected `config_regression` → `revert_config`), `traffic-spike-keda-paused` (KEDA pinned at 1, 150 RPS; `capacity` → `scale_workers`), `worker-oom` (worker memory 200 Mi; `worker_health` → `raise_memory_limit`) |
+| [evals/harness/faults.py](../evals/harness/faults.py) | `Faults` (admin kubectl, `k3d-inferedge` only, `inferedge` namespace only): `inject(scenario)` (self-heal paused for config and memory faults; config merge patch + worker restart; KEDA `paused-replicas`; JSON patch of the Rollout's memory), `cleanup()` (KEDA un-paused, the Argo CD Application re-applied from git with a hard refresh, config keys back to git's values, worker restarted; problems returned, never raised), `rollout_status`, `retry_rollout`, `firing_alerts` (through the API server's service proxy) |
+| [evals/harness/run.py](../evals/harness/run.py) | `run.py <scenario> [--minutes N] [--rps N]`: alerts already firing recorded first, fault injected, load through the ingress with the bench key, new alerts and Autopilot's incident result (its log) recorded, always cleanup and `settle` (light load until the Rollout is Healthy, retrying an abort); record in git-ignored `evals/results/`; exit 0 result, 1 error, 2 none in time |
 
 ## 3. User-facing flows
 

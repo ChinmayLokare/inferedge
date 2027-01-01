@@ -46,9 +46,9 @@ class Menus:
     hypotheses: dict[str, Hypothesis]
     fixes: dict[str, dict[str, Any]]
     escalate_causes: frozenset[str]
-    config_ranges: dict[
-        str, dict[str, Any]
-    ]  # k8s-mcp config keys: {"int": [lo, hi]} or {"enum": [...]}
+    # k8s-mcp config keys: {"int": [lo, hi]} or {"enum": [...]}
+    config_ranges: dict[str, dict[str, Any]]
+    fallback_plan: tuple[str, ...] = ()  # runbook order if the planner fails twice
 
     def validate_fix(self, proposal: FixProposal, cause: str) -> None:
         """Raise FixRejected unless the fix is on the menu for this cause, has
@@ -98,7 +98,11 @@ def _check(name: str, value: str, spec: dict[str, Any]) -> None:
 def load_menus(config: Path = CONFIG, k8s_limits: Path | None = None) -> Menus:
     """Load both menus. k8s-mcp's limits.yaml gives the config keys' ranges
     (revert_config may only set values k8s-mcp would accept)."""
-    h = yaml.safe_load((config / "hypotheses.yaml").read_text(encoding="utf-8"))["hypotheses"]
+    hyp_file = yaml.safe_load((config / "hypotheses.yaml").read_text(encoding="utf-8"))
+    h = hyp_file["hypotheses"]
+    fallback = tuple(hyp_file.get("fallback_plan", []))
+    if not 2 <= len(fallback) <= 5 or not set(fallback) <= set(HYPOTHESES):
+        raise ValueError("fallback_plan must list 2 to 5 hypotheses from the menu")
     if set(h) != set(HYPOTHESES):
         raise ValueError(f"hypotheses.yaml must define exactly {sorted(HYPOTHESES)}")
     hypotheses = {
@@ -114,4 +118,4 @@ def load_menus(config: Path = CONFIG, k8s_limits: Path | None = None) -> Menus:
         k: ({"int": [v["min"], v["max"]]} if v["type"] == "int" else {"enum": v["values"]})
         for k, v in keys.items()
     }
-    return Menus(hypotheses, f["fixes"], frozenset(f["escalate_causes"]), ranges)
+    return Menus(hypotheses, f["fixes"], frozenset(f["escalate_causes"]), ranges, fallback)

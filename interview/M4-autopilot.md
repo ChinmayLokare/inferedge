@@ -66,6 +66,23 @@
 
 ✅ **Check:** the model says "supported, see evidence 5" but there are only 2 items. What happens? *(Code rejects the answer ("cited evidence numbers [5] don't exist") and asks once more with that error. If it fails again, the finding is `not_checked`: no unsupported claim reaches the judge.)*
 
+## Step 5: the planner and the judge 🟠 (branch `m4-planner-judge`)
+
+🎯 **Goal:** pick what to investigate, and decide whether the findings are good enough to act on, with code having the last word.
+
+- **Planner:** code gathers recent changes (production's worker revisions, the fix-menu config keys) as data; the model returns 2 to 5 hypotheses, most likely first. In round 2 it also sees the previous findings and the judge's reasons. If its output is invalid twice, the **runbook order** in config takes over: capacity, config_regression, worker_health.
+- **Judge, step 1 (code):** re-run every cited Prometheus query with the same absolute range; each value must match within 2%, or the finding is thrown out (a cited max of 0.51 against a re-run of 0.61 is caught). If a re-run **can't run**, the incident escalates: a check that can't run means a human decides.
+- **Judge, step 2 (model):** the rubric. Is the evidence about the hypothesis? Is the magnitude big enough? Does the timing line up? Were the alternatives ruled out?
+- **Judge, step 3 (code) decides:** "confident" needs all of:
+  - exactly one supported cause, which passed its re-run;
+  - all four rubric answers yes for it, with the rubric naming that same cause;
+  - the planner's top two hypotheses actually checked.
+
+  Otherwise the outcome is "inconclusive" (replan) or "escalate" (fewer than 2 checked, or the last round). The model can't talk its way past a failed check.
+- **Tested:** 24 tests, nine of them for every way `decide` can answer; six checks broken on purpose each failed one.
+
+✅ **Check:** the rubric says "the cause is capacity", but the only supported finding is config_regression. What happens? *(Code doesn't accept the rubric's cause. The outcome is "inconclusive", with the reason "the rubric doesn't confirm it", and the next round replans.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: production had silently stopped following git 🔌

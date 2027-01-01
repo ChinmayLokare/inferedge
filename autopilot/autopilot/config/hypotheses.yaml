@@ -1,6 +1,10 @@
 # The hypothesis menu (design.md 8.3). The planner may only pick from these;
 # each worker may only use its own tools. Tools run with the `worker` role's
 # token, which is read-only (mcp/permissions.yaml).
+# If the planner's output is invalid twice, this runbook order is used
+# instead (a failure lowers confidence, never safety: design.md 8.9).
+fallback_plan: [capacity, config_regression, worker_health]
+
 hypotheses:
   capacity:
     description: Arrival rate near or above measured capacity; queueing, admission rejections, deadline drops, too few workers.

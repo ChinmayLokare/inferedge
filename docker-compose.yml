@@ -86,6 +86,14 @@ services:
       WORKER_MAX_IDLE_CONNS: ${WORKER_MAX_IDLE_CONNS:-256}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://jaeger:4318}
       TRACE_SAMPLE_RATIO: ${TRACE_SAMPLE_RATIO:-0.1}
+      # API keys and per-tenant rate limits (M3 step 2). `make up` runs
+      # `make api-keys` first; without the file the gateway refuses to start.
+      API_KEYS_FILE: /run/inferedge/api_keys.yaml
+      TENANTS_FILE: /etc/inferedge/tenants.yaml
+      AUTH_DISABLED: ${AUTH_DISABLED:-false}
+    volumes:
+      - ./secrets/api_keys.yaml:/run/inferedge/api_keys.yaml:ro
+      - ./charts/inferedge/files/tenants.yaml:/etc/inferedge/tenants.yaml:ro
     depends_on:
       - worker
       - redis

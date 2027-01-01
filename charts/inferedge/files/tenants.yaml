@@ -1,0 +1,18 @@
+# Per-tenant rate limits (design.md 7.11, M3 step 2). Each tenant has a token
+# bucket counted in texts (passages for rerank, 1 per generate call).
+# rate_per_second refills the bucket; burst is its size and must be at least
+# MAX_TEXTS (64), so one full request can always pass.
+#
+# Keys for these tenants are made by `make api-keys` into the git-ignored
+# secrets/ folder; only their SHA-256 reaches the gateway. This file is the one
+# source: the Helm chart loads it into a ConfigMap and Compose mounts it.
+tenants:
+  # Benchmarks and demos drive at most 100 RPS of one text, so this limit
+  # never shapes a benchmark; the A/B measures the cost of the check itself.
+  bench: {rate_per_second: 1000, burst: 1000}
+  # k6 smoke test in CI: 20 RPS.
+  smoke: {rate_per_second: 200, burst: 200}
+  # inferedge-mcp (M3 step 6): agents and Claude Code share this tenant.
+  inferedge-mcp: {rate_per_second: 20, burst: 64}
+  # Manual calls while developing.
+  dev: {rate_per_second: 50, burst: 64}

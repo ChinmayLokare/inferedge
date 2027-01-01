@@ -76,7 +76,9 @@ async def sampler(session: aiohttp.ClientSession, phase: list[str], start: float
 async def submit_jobs(session: aiohttp.ClientSession) -> None:
     async def one(i: int) -> None:
         texts = [f"InferEdge scale demo job {i} text {j} {time.time_ns()}" for j in range(16)]
-        async with session.post(f"{GATEWAY}/v1/jobs", json={"texts": texts}) as response:
+        async with session.post(
+            f"{GATEWAY}/v1/jobs", json={"texts": texts}, headers=b.AUTH_HEADERS
+        ) as response:
             await response.read()
 
     await asyncio.gather(*(one(i) for i in range(JOBS)))

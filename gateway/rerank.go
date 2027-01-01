@@ -89,6 +89,11 @@ func rerankHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if apiErr := chargeTenant(w, r, laneInteractive, len(request.Passages)); apiErr != nil {
+		writeAPIError(w, *apiErr)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 

@@ -78,7 +78,7 @@ var (
 	admissionRejectedByReason = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "inferedge_admission_rejected_total",
-			Help: "Requests rejected by admission, by lane and reason (capacity)",
+			Help: "Requests rejected by admission, by lane and reason (capacity, rate_limit)",
 		},
 		[]string{"lane", "reason"},
 	)
@@ -114,6 +114,22 @@ var (
 		[]string{"lane"},
 	)
 
+	// New in M3 step 2 (API keys and rate limits).
+	authRejected = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "inferedge_auth_rejected_total",
+			Help: "Requests answered 401, by reason (missing or invalid API key)",
+		},
+		[]string{"reason"},
+	)
+
+	rateLimitErrors = prometheus.NewCounter(
+		prometheus.CounterOpts{
+			Name: "inferedge_ratelimit_errors_total",
+			Help: "Rate-limit checks that failed (Redis error or timeout); the request was let through",
+		},
+	)
+
 	asyncJobsQueuedTotal = prometheus.NewCounter(
 		prometheus.CounterOpts{
 			Name: "async_jobs_queued_total",
@@ -138,6 +154,8 @@ func initMetrics() {
 		admissionLimit,
 		workersReady,
 		offeredTexts,
+		authRejected,
+		rateLimitErrors,
 		requestDuration,
 		requestsTotal,
 		generateFirstToken,

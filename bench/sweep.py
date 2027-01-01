@@ -66,7 +66,7 @@ async def send(session: aiohttp.ClientSession, text: str) -> tuple[int, float]:
             }
         else:
             body = {"texts": [text], "deadline_ms": SWEEP_DEADLINE_MS}
-        async with session.post(EMBED_URL, json=body) as response:
+        async with session.post(EMBED_URL, json=body, headers=b.AUTH_HEADERS) as response:
             await response.read()
             return response.status, (time.perf_counter() - start) * 1000
     except Exception:

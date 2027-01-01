@@ -15,7 +15,7 @@ GO_MODULES := gateway mcp/go
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev api-keys model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -39,7 +39,10 @@ proto: ## Regenerate gRPC code from proto/ (needs protoc-gen-go v1.36.12 and pro
 	$(PY) -m grpc_tools.protoc -I proto/inferedge/v1 --python_out=worker --pyi_out=worker --grpc_python_out=worker worker.proto
 	$(PY) -m grpc_tools.protoc -I proto --plugin=protoc-gen-go=$(GOBIN)/protoc-gen-go$(EXE) --plugin=protoc-gen-go-grpc=$(GOBIN)/protoc-gen-go-grpc$(EXE) --go_out=gateway --go_opt=module=github.com/ChinmayLokare/inferedge/gateway --go-grpc_out=gateway --go-grpc_opt=module=github.com/ChinmayLokare/inferedge/gateway inferedge/v1/worker.proto
 
-up: ## Start the local stack with Docker Compose (needs `make model` first)
+api-keys: ## Make API keys for every tenant in charts/inferedge/files/tenants.yaml into git-ignored secrets/ (keeps existing keys)
+	$(PY) scripts/api_keys.py
+
+up: api-keys ## Start the local stack with Docker Compose (needs `make model` first)
 	docker compose up -d --build
 
 down: ## Stop the Docker Compose stack
@@ -55,6 +58,9 @@ cluster: ## Create the local k3d cluster (k3s; Traefik ingress on localhost:8088
 deploy: images ## Deploy with Helm to the local k3d cluster only
 	@test "$$(kubectl config current-context)" = "k3d-$(CLUSTER)" || { echo "Refusing: kubectl context is not k3d-$(CLUSTER) (run make cluster)"; exit 2; }
 	k3d image import inferedge-gateway:local inferedge-worker:local -c $(CLUSTER)
+	$(PY) scripts/api_keys.py
+	kubectl create namespace inferedge --dry-run=client -o yaml | kubectl apply -f -
+	kubectl create secret generic gateway-api-keys -n inferedge --from-file=api_keys.yaml=secrets/api_keys.yaml --dry-run=client -o yaml | kubectl apply -f -
 	helm upgrade --install inferedge charts/inferedge -n inferedge --create-namespace --wait --timeout 10m $(HELM_ARGS)
 	kubectl rollout restart -n inferedge deploy/worker deploy/gateway
 	kubectl rollout status -n inferedge deploy/worker --timeout=300s
@@ -79,7 +85,7 @@ argo: ## Install Argo Rollouts and Argo CD (core mode, pinned) on k3d, then the 
 K6_IMAGE := grafana/k6:2.4.0
 SMOKE_URL ?= http://localhost:$${GATEWAY_PORT:-8080}
 smoke: ## k6 smoke load test against the running Compose stack (thresholds: p95 < 200 ms, < 1% failed)
-	docker run --rm -i --network host -e BASE_URL="$(SMOKE_URL)" $(K6_IMAGE) run - < bench/k6/smoke.js
+	docker run --rm -i --network host -e BASE_URL="$(SMOKE_URL)" -e API_KEY="$$(grep '^INFEREDGE_API_KEY_SMOKE=' secrets/api_keys.env | cut -d= -f2-)" $(K6_IMAGE) run - < bench/k6/smoke.js
 
 model-embed: ## Export only the ONNX models the worker image needs (MiniLM, reranker) with their parity gates (CI)
 	$(PY) model/export_onnx.py

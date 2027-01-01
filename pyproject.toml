@@ -16,13 +16,13 @@ select = ["E", "F", "I", "B", "UP"]
 known-first-party = ["batch_policy", "batcher", "grpc_server", "worker_pb2", "worker_pb2_grpc", "deadline", "jobs", "main", "metrics", "model", "registry", "tests", "tracing", "mcpguard"]
 
 [tool.pytest.ini_options]
-testpaths = ["worker/tests", "mcp/python/tests"]
+testpaths = ["worker/tests", "mcp/python/tests", "scripts"]
 pythonpath = ["mcp/python"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.pyright]
-include = ["worker", "bench", "model", "mcp/python"]
+include = ["worker", "bench", "model", "mcp/python", "scripts"]
 exclude = ["**/.venv", "**/__pycache__", "worker/worker_pb2*"]
 extraPaths = ["worker", "model", "mcp/python"]
 pythonVersion = "3.12"

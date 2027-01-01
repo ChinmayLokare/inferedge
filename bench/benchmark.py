@@ -30,6 +30,25 @@ PROMETHEUS_URL = os.getenv(
     "http://localhost:9091",
 )
 
+
+def load_api_key(tenant: str = "bench") -> str:
+    """The gateway API key (M3 step 2): INFEREDGE_API_KEY, else the tenant's
+    line in secrets/api_keys.env (made by `make api-keys`)."""
+    if key := os.getenv("INFEREDGE_API_KEY", "").strip():
+        return key
+    name = "INFEREDGE_API_KEY_" + tenant.upper().replace("-", "_") + "="
+    env_file = Path(__file__).resolve().parents[1] / "secrets" / "api_keys.env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith(name):
+                return line[len(name) :].strip()
+    return ""
+
+
+API_KEY = load_api_key()
+# Sent only to the gateway, never to Prometheus.
+AUTH_HEADERS = {"Authorization": f"Bearer {API_KEY}"} if API_KEY else {}
+
 # Where the stack runs: "k8s" (local Docker Desktop cluster) or "compose"
 # (docker-compose.yml). Compose has no Kubernetes control plane, so it needs
 # far less memory on this laptop (M1 Problem 15). Set BENCH_TARGET_URL and
@@ -416,6 +435,7 @@ async def send_request(
         async with session.post(
             TARGET_URL,
             json={"text": text},
+            headers=AUTH_HEADERS,
         ) as response:
             latency_ms = (time.perf_counter() - start) * 1000
 
@@ -1140,6 +1160,9 @@ def compose_config() -> tuple[str, str]:
 
 async def preflight(session: aiohttp.ClientSession) -> None:
     """Fail fast, with the fix, if the target or Prometheus is unreachable."""
+    if not API_KEY:
+        print("PRE-FLIGHT FAILED: no API key\n  Run: make api-keys (or set INFEREDGE_API_KEY)")
+        raise SystemExit(1)
     health_url = TARGET_URL.rsplit("/v1/", 1)[0] + "/healthz"
     checks = [
         (

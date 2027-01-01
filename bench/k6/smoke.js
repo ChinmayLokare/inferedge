@@ -3,6 +3,7 @@
 // k6 exits non-zero when a threshold is broken, which fails the job.
 //
 //   BASE_URL  gateway address (default http://localhost:8080)
+//   API_KEY   the smoke tenant's key (make smoke reads it from secrets/api_keys.env)
 //   RATE      requests per second (default 20)
 //   DURATION  how long (default 30s)
 //
@@ -14,6 +15,7 @@ import http from "k6/http";
 import { check } from "k6";
 
 const BASE_URL = __ENV.BASE_URL || "http://localhost:8080";
+const API_KEY = __ENV.API_KEY || "";
 const RATE = parseInt(__ENV.RATE || "20", 10);
 const DURATION = __ENV.DURATION || "30s";
 
@@ -40,7 +42,7 @@ const RUNNING_EXAMPLE = "Pump pressure dropped below threshold";
 export function setup() {
   // The running example once, so the cache path is exercised too.
   const res = http.post(`${BASE_URL}/v1/embed`, JSON.stringify({ texts: [RUNNING_EXAMPLE] }), {
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
   });
   check(res, { "warm-up 200": (r) => r.status === 200 });
 }
@@ -49,7 +51,7 @@ export default function () {
   // Unique texts, so every request reaches the worker (no cache hits).
   const text = `InferEdge smoke ${__VU}-${__ITER}-${Date.now()}`;
   const res = http.post(`${BASE_URL}/v1/embed`, JSON.stringify({ texts: [text] }), {
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
     tags: { route: "embed" },
   });
   check(res, {

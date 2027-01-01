@@ -58,7 +58,9 @@ async def traffic(stop: asyncio.Event, stats: dict) -> None:
             t = time.perf_counter()
             try:
                 async with session.post(
-                    EMBED_URL, json={"texts": [f"incident {i} {time.time_ns()}"]}
+                    EMBED_URL,
+                    json={"texts": [f"incident {i} {time.time_ns()}"]},
+                    headers=b.AUTH_HEADERS,
                 ) as r:
                     await r.read()
                     stats["status"][r.status] = stats["status"].get(r.status, 0) + 1

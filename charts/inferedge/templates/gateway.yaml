@@ -11,6 +11,7 @@ spec:
       labels: {app: gateway}
       annotations:
         checksum/config: {{ toYaml .Values.config | sha256sum }}
+        checksum/tenants: {{ .Files.Get "files/tenants.yaml" | sha256sum }}
     spec:
       containers:
         - name: gateway
@@ -18,9 +19,30 @@ spec:
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 8080}]
           envFrom: [{configMapRef: {name: inferedge-config}}]
+          env:
+            {{- if .Values.auth.enabled }}
+            - {name: API_KEYS_FILE, value: /run/inferedge/api_keys.yaml}
+            - {name: TENANTS_FILE, value: /etc/inferedge/tenants.yaml}
+            {{- else }}
+            - {name: AUTH_DISABLED, value: "true"}
+            {{- end }}
+          {{- if .Values.auth.enabled }}
+          volumeMounts:
+            - {name: api-keys, mountPath: /run/inferedge, readOnly: true}
+            - {name: tenants, mountPath: /etc/inferedge, readOnly: true}
+          {{- end }}
           readinessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 3, periodSeconds: 5}
           livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 10, periodSeconds: 10}
           resources: {{- toYaml .Values.resources.gateway | nindent 12 }}
+      {{- if .Values.auth.enabled }}
+      volumes:
+        # Made from secrets/api_keys.yaml by `make deploy` (never in git or
+        # in this chart): SHA-256 of each key -> tenant.
+        - name: api-keys
+          secret: {secretName: {{ .Values.auth.keysSecret }}}
+        - name: tenants
+          configMap: {name: gateway-tenants}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -29,3 +51,12 @@ metadata:
 spec:
   selector: {app: gateway}
   ports: [{port: 8080, targetPort: 8080}]
+---
+# Per-tenant rate limits (files/tenants.yaml; design.md 7.11).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway-tenants
+data:
+  tenants.yaml: |
+{{ .Files.Get "files/tenants.yaml" | indent 4 }}

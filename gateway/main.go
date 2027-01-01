@@ -24,10 +24,12 @@ func main() {
 	initRedis()
 	initAdmission()
 	initHTTP()
+	initAuth() // after initRedis and initHTTP
 	initMetrics()
 	startWorkerWatcher(context.Background())
 
-	// Traced routes get a server span each; /healthz and /metrics don't.
+	// Traced routes get a server span each and need an API key; /healthz and
+	// /metrics get neither.
 	routes := []struct {
 		pattern, name string
 		handler       http.HandlerFunc
@@ -40,7 +42,7 @@ func main() {
 		{"/v1/jobs/", "/v1/jobs/{id}", getJobHandler},
 	}
 	for _, route := range routes {
-		http.Handle(route.pattern, traced(route.name, metricsMiddleware(route.name, route.handler)))
+		http.Handle(route.pattern, traced(route.name, metricsMiddleware(route.name, requireAPIKey(route.handler))))
 	}
 
 	http.HandleFunc("/healthz", metricsMiddleware("/healthz", healthHandler))

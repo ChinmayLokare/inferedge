@@ -4,8 +4,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Environment
+# Environment and local secrets (API keys: scripts/api_keys.py)
 .env
+secrets/
 
 # Models
 *.onnx

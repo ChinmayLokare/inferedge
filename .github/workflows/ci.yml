@@ -102,14 +102,17 @@ jobs:
           .venv/bin/python model/registry_tool.py check | sed 's/^/::notice::/' || true
           # GitHub keeps 10 notices per step: one line for the whole fingerprint.
           echo "::notice::$(.venv/bin/python model/onnx_clean.py model/minilm.onnx | cut -d' ' -f2- | tr '\n' ';')"
+      - name: API keys for the smoke test (made fresh, never stored)
+        run: make api-keys
       - name: Start redis, worker and gateway
         env:
           OTEL_EXPORTER_OTLP_ENDPOINT: ""   # no Jaeger in CI
         run: docker compose up -d --build redis worker gateway
       - name: Wait for an embedding
         run: |
+          KEY=$(grep '^INFEREDGE_API_KEY_SMOKE=' secrets/api_keys.env | cut -d= -f2-)
           for i in $(seq 1 60); do
-            if curl -sf -X POST http://localhost:8080/v1/embed -d '{"texts":["Pump pressure dropped below threshold"]}' >/dev/null; then
+            if curl -sf -X POST http://localhost:8080/v1/embed -H "Authorization: Bearer $KEY" -d '{"texts":["Pump pressure dropped below threshold"]}' >/dev/null; then
               echo "ready after $((i * 5)) s"; exit 0
             fi
             sleep 5

@@ -82,6 +82,11 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if apiErr := chargeTenant(w, r, laneBulk, len(texts)); apiErr != nil {
+		writeAPIError(w, *apiErr)
+		return
+	}
+
 	payload, err := json.Marshal(texts)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "failed to encode job")

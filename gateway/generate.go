@@ -122,6 +122,11 @@ func generateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if apiErr := chargeTenant(w, r, laneGenerate, 1); apiErr != nil {
+		writeAPIError(w, *apiErr)
+		return
+	}
+
 	if !tryAcquireAdmission(laneGenerate, 1) {
 		writeAPIError(w, *rejectCapacity(laneGenerate))
 		return

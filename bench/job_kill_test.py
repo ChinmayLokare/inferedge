@@ -32,14 +32,17 @@ TIMEOUT_SECONDS = 120
 
 def post_json(url: str, body: dict) -> dict:
     request = urllib.request.Request(
-        url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", **b.AUTH_HEADERS},
     )
     with urllib.request.urlopen(request, timeout=10) as response:
         return json.load(response)
 
 
 def get_json(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=10) as response:
+    request = urllib.request.Request(url, headers=b.AUTH_HEADERS)
+    with urllib.request.urlopen(request, timeout=10) as response:
         return json.load(response)
 
 

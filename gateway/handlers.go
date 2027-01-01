@@ -327,6 +327,11 @@ func embedHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if apiErr := chargeTenant(w, r, lane, len(request.Texts)); apiErr != nil {
+		writeAPIError(w, *apiErr)
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), budget)
 	defer cancel()
 
@@ -363,6 +368,11 @@ func inferenceHandler(w http.ResponseWriter, r *http.Request) {
 
 	texts := []string{request.Text}
 	if apiErr := validateTexts(texts); apiErr != nil {
+		writeAPIError(w, *apiErr)
+		return
+	}
+
+	if apiErr := chargeTenant(w, r, laneInteractive, 1); apiErr != nil {
 		writeAPIError(w, *apiErr)
 		return
 	}

@@ -4,7 +4,10 @@ Nodes are thin wrappers: each reads the state, calls a plain function
 (planner, worker, judge, or an injected step) and returns a state update.
 
     context -> plan -> Send(worker) x N -> judge
-    judge: confident -> propose -> experiment -> recheck -> change -> END
+    judge: confident -> propose -> experiment -> recheck -> change
+           -> await_review (interrupt until the PR is merged or closed)
+           -> merged: outcome (canary healthy: resolved; rolled back: escalate)
+           -> closed: abandoned
            inconclusive (rounds left) -> plan;   escalate -> escalate -> END
     Any step that can't go on safely routes to escalate (design.md 8.9).
 """
@@ -17,8 +20,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import RetryPolicy, Send
+from langgraph.types import RetryPolicy, Send, interrupt
 from pydantic import BaseModel
 
 from autopilot.budget import BudgetExhausted, BudgetTracker
@@ -44,6 +48,30 @@ RunExperiment = Callable[[IncidentState, FixProposal], Awaitable[ExperimentResul
 Recheck = Callable[[ExperimentResult], tuple[bool, str]]
 OpenChange = Callable[[IncidentState], Awaitable[str]]
 Escalate = Callable[[IncidentState, str], Awaitable[None]]
+WatchOutcome = Callable[[IncidentState], Awaitable[tuple[bool, str]]]
+
+
+# Autopilot's own types that checkpoints store. LangGraph only restores types
+# it is told about (unregistered types will be refused in a future version),
+# so every checkpointer uses this serializer.
+CHECKPOINT_TYPES = [
+    ("autopilot.schemas", name)
+    for name in (
+        "AlertContext",
+        "Budget",
+        "Plan",
+        "Evidence",
+        "Finding",
+        "Judgment",
+        "FixProposal",
+        "ExperimentResult",
+        "IncidentState",
+    )
+] + [("autopilot.graph", "WorkerInput")]
+
+
+def checkpoint_serde() -> JsonPlusSerializer:
+    return JsonPlusSerializer(allowed_msgpack_modules=CHECKPOINT_TYPES)
 
 
 @dataclass
@@ -56,6 +84,7 @@ class Deps:
     recheck: Recheck
     open_change: OpenChange
     escalate: Escalate
+    watch_outcome: WatchOutcome
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
     wall_clock: Callable[[], float] = time.time
     extra: dict[str, Any] = field(default_factory=dict)
@@ -221,6 +250,25 @@ def build_graph(deps: Deps, checkpointer: Any = None) -> Any:
     async def change(state: IncidentState) -> dict[str, Any]:
         return {"pr_url": await deps.open_change(state), "status": "awaiting_review"}
 
+    def await_review(state: IncidentState) -> dict[str, Any]:
+        """Pause until the PR is merged or closed (design.md 8.7). The runner
+        polls GitHub and resumes with {"merged": bool}."""
+        decision = interrupt({"incident_id": state.incident_id, "pr_url": state.pr_url})
+        if isinstance(decision, dict) and decision.get("merged"):
+            return {"outcome": "merged"}
+        why = (
+            decision.get("reason", "closed without merging")
+            if isinstance(decision, dict)
+            else "closed"
+        )
+        return {"status": "abandoned", "outcome": str(why)[:500]}
+
+    async def outcome(state: IncidentState) -> dict[str, Any]:
+        ok, what = await deps.watch_outcome(state)
+        if ok:
+            return {"status": "resolved", "outcome": what}
+        return {"outcome": what, "escalation_reason": f"after the merge: {what}"}
+
     async def escalate(state: IncidentState) -> dict[str, Any]:
         reason = state.escalation_reason or "escalated"
         await deps.escalate(state, reason)
@@ -244,6 +292,8 @@ def build_graph(deps: Deps, checkpointer: Any = None) -> Any:
     g.add_node("propose", propose)
     g.add_node("experiment", experiment)
     g.add_node("change", change)
+    g.add_node("await_review", await_review)
+    g.add_node("outcome", outcome)
     g.add_node("escalate", escalate)
     g.add_edge(START, "context")
     g.add_edge("context", "plan")
@@ -252,6 +302,10 @@ def build_graph(deps: Deps, checkpointer: Any = None) -> Any:
     g.add_conditional_edges("judge", after_judge, ["propose", "plan", "escalate"])
     g.add_conditional_edges("propose", route_or_escalate("experiment"), ["experiment", "escalate"])
     g.add_conditional_edges("experiment", route_or_escalate("change"), ["change", "escalate"])
-    g.add_edge("change", END)
+    g.add_edge("change", "await_review")
+    g.add_conditional_edges(
+        "await_review", lambda s: "outcome" if s.outcome == "merged" else END, ["outcome", END]
+    )
+    g.add_conditional_edges("outcome", route_or_escalate(END), [END, "escalate"])
     g.add_edge("escalate", END)
     return g.compile(checkpointer=checkpointer)

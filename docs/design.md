@@ -520,6 +520,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 2. Argo Rollouts runs the canary.
 3. The graph records the outcome, including any automatic rollback.
 
+**Built in M4 step 8:** [autopilot/autopilot/change.py](../autopilot/autopilot/change.py). The file is `charts/inferedge/values-k3d.yaml`, the profile Argo CD renders for production on k3d (there is no separate `values-production.yaml`); `scale_workers` raises KEDA's `minReplicas` there, because KEDA owns the worker count. The edit is text-based (comments kept) and refused unless exactly the fix's setting changed. The Autopilot client has no merge call at all. Whether a human review is *required* depends on branch protection on `main`, a repository setting for the owner.
+
 **GitHub token:** fine-grained, this repository only, with permission to write branches and pull requests. It has no admin or merge rights.
 
 ### 8.8 MCP servers

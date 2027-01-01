@@ -18,7 +18,7 @@ if sys.platform == "win32":  # psycopg's async driver needs the selector loop on
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-from autopilot.graph import build_graph
+from autopilot.graph import build_graph, checkpoint_serde
 from autopilot.llm import FakeLLM
 from autopilot.schemas import IncidentState
 from test_graph import ALERT, NO_CAUSE, REVERT, Steps, deps, hyp_of, rubric, worker_answers  # noqa: F401
@@ -53,7 +53,7 @@ async def test_resume_from_postgres_in_a_new_graph() -> None:
         )
 
     cfg = {"configurable": {"thread_id": f"pg-{uuid.uuid4().hex[:8]}"}}
-    async with AsyncPostgresSaver.from_conn_string(URL) as saver:
+    async with AsyncPostgresSaver.from_conn_string(URL, serde=checkpoint_serde()) as saver:
         await saver.setup()
         with pytest.raises(Crash):
             await build_graph(deps(llm(), Steps(fix=REVERT)), saver).ainvoke(
@@ -66,6 +66,6 @@ async def test_resume_from_postgres_in_a_new_graph() -> None:
     ) as saver:  # a new process, the same database
         steps = Steps(fix=REVERT)
         out = await build_graph(deps(llm(), steps), saver).ainvoke(None, cfg)
-    s = IncidentState.model_validate(out)
-    assert s.status == "awaiting_review" and steps.changes == ["inc-pg"]
+    s = IncidentState.model_validate({k: val for k, val in out.items() if k != "__interrupt__"})
+    assert s.status == "awaiting_review" and steps.changes == ["inc-pg"]  # paused for review
     assert calls == {"config_regression": 1, "capacity": 1}  # the finished worker wasn't re-run

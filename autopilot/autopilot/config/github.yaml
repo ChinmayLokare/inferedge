@@ -1,0 +1,15 @@
+# The change and escalation steps (design.md 8.7, 8.10). The token comes from
+# AUTOPILOT_GITHUB_TOKEN (a fine-grained token for this repository only:
+# contents, pull requests and issues; never admin). The client has no merge
+# call: approval is a human's PR review.
+owner: ChinmayLokare
+repo: inferedge
+base: main
+values_file: charts/inferedge/values-k3d.yaml   # what Argo CD renders for production
+branch_prefix: autopilot/
+pr_labels: [autopilot]
+escalation_labels: [autopilot-escalation]
+poll_seconds: 60                # PR state, while awaiting review
+abandon_after_hours: 24
+outcome_timeout_seconds: 900    # after a merge: wait this long for the canary
+outcome_poll_seconds: 30

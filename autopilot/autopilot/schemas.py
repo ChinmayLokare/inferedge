@@ -175,3 +175,6 @@ class IncidentState(_Model):
     started_at: float = 0.0
     changes: str = Field(default="", max_length=4000)
     escalation_reason: str | None = Field(default=None, max_length=2000)
+    outcome: str | None = Field(
+        default=None, max_length=500, description="after the PR: what the canary did"
+    )

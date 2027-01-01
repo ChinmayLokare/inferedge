@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
-from autopilot.graph import Deps, build_graph
+from autopilot.graph import Deps, build_graph, checkpoint_serde
 from autopilot.llm import FakeLLM, LLMUnavailable
 from autopilot.mcp_client import McpClient
 from autopilot.menus import load_menus
@@ -165,6 +166,11 @@ class Steps:
     async def escalate(self, state: IncidentState, reason: str) -> None:
         self.escalated.append(reason)
 
+    outcome: tuple[bool, str] = (True, "fix live in production, canary healthy")
+
+    async def watch_outcome(self, state: IncidentState) -> tuple[bool, str]:
+        return self.outcome
+
 
 def deps(llm: FakeLLM, steps: Steps) -> Deps:
     async def no_sleep(_: float) -> None:
@@ -185,9 +191,14 @@ def deps(llm: FakeLLM, steps: Steps) -> Deps:
         steps.recheck,
         steps.open_change,
         steps.escalate,
+        steps.watch_outcome,
         now=lambda: T0 + timedelta(minutes=25),
         wall_clock=lambda: 1_000.0,
     )
+
+
+def as_state(out: dict[str, Any]) -> IncidentState:
+    return IncidentState.model_validate({k: v for k, v in out.items() if k != "__interrupt__"})
 
 
 async def run(
@@ -197,10 +208,10 @@ async def run(
     checkpointer: Any = None,
     thread: str = "t1",
 ) -> IncidentState:
-    g = build_graph(deps(llm, steps), checkpointer)
+    """Run until the graph ends or pauses for review (a checkpointer is needed to pause)."""
+    g = build_graph(deps(llm, steps), checkpointer or InMemorySaver(serde=checkpoint_serde()))
     state = IncidentState(incident_id="inc-1", alert=ALERT, budget=budget or Budget())
-    cfg = {"configurable": {"thread_id": thread}} if checkpointer else None
-    return IncidentState.model_validate(await g.ainvoke(state, cfg))
+    return as_state(await g.ainvoke(state, {"configurable": {"thread_id": thread}}))
 
 
 REVERT = FixProposal(fix_id="revert_config", params={"key": "MAX_WAIT_MS", "value": "0"})
@@ -405,13 +416,13 @@ async def test_resume_after_a_crash_reuses_finished_workers() -> None:
         }
     )
     steps = Steps(fix=REVERT)
-    saver = InMemorySaver()
+    saver = InMemorySaver(serde=checkpoint_serde())
     g = build_graph(deps(llm, steps), saver)
     cfg = {"configurable": {"thread_id": "crash-1"}}
     with pytest.raises(Crash):
         await g.ainvoke(IncidentState(incident_id="inc-1", alert=ALERT), cfg)
     assert calls == {"config_regression": 1}  # finished before the crash
-    s = IncidentState.model_validate(await g.ainvoke(None, cfg))  # resume from the checkpoint
+    s = as_state(await g.ainvoke(None, cfg))  # resume from the checkpoint
     assert s.status == "awaiting_review" and calls == {
         "config_regression": 1,
         "capacity": 1,
@@ -433,3 +444,48 @@ async def test_budget_spent_before_round_two_escalates_without_replanning() -> N
     s = await run(llm, Steps(fix=REVERT), budget=Budget(max_model_calls=6))
     assert s.status == "escalated" and "budget exhausted" in (s.escalation_reason or "")
     assert [c[0] for c in llm.calls].count("PlanOut") == 1 and len(s.plans) == 1
+
+
+def confident_llm() -> FakeLLM:
+    tp, v = worker_answers({"config_regression"})
+    return FakeLLM(
+        {
+            "PlanOut": [{"hypotheses": ["config_regression", "capacity"], "rationale": "r"}],
+            "ToolPlan": [tp],
+            "WorkerVerdict": [v],
+            "Rubric": [rubric("config_regression")],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("decision", "outcome", "status", "escalated"),
+    [
+        ({"merged": True}, (True, "fix live in production, canary healthy"), "resolved", False),
+        (
+            {"merged": True},
+            (False, "the canary was rolled back (rollout Degraded)"),
+            "escalated",
+            True,
+        ),
+        ({"merged": False, "reason": "closed by a reviewer"}, (True, ""), "abandoned", False),
+    ],
+    ids=["merged and healthy", "merged, canary rolled back", "closed without merging"],
+)
+async def test_review_pause_then_outcome(
+    decision: dict, outcome: tuple[bool, str], status: str, escalated: bool
+) -> None:
+    steps = Steps(fix=REVERT)
+    steps.outcome = outcome
+    g = build_graph(deps(confident_llm(), steps), InMemorySaver(serde=checkpoint_serde()))
+    cfg = {"configurable": {"thread_id": "review-1"}}
+    paused = await g.ainvoke(IncidentState(incident_id="inc-1", alert=ALERT), cfg)
+    assert paused["__interrupt__"][0].value == {
+        "incident_id": "inc-1",
+        "pr_url": "https://github.com/example/pull/1",
+    }
+    assert as_state(paused).status == "awaiting_review"
+    s = as_state(await g.ainvoke(Command(resume=decision), cfg))
+    assert s.status == status and bool(steps.escalated) is escalated
+    if escalated:
+        assert "canary was rolled back" in (s.escalation_reason or "")

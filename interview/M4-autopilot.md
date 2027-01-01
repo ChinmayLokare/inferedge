@@ -121,6 +121,24 @@
 
 ✅ **Check:** why compare the improvement with the gap between repeat runs, instead of just "is p95 lower"? *(On this laptop, two identical runs differed by 35 ms. An "improvement" smaller than that is noise. The fix must beat the noise to count.)*
 
+## Step 8: the change, the review pause, the outcome 🟠 (branch `m4-change`)
+
+🎯 **Goal:** a verified fix reaches production only as a pull request a human reviews; Autopilot then waits and checks what happened.
+
+- **The PR:**
+  - a branch `autopilot/<incident>` with one commit to `values-k3d.yaml`, the file Argo CD renders for production;
+  - the edit is text-based, so comments survive and the diff is a line or two, and it's **refused unless exactly the fix's setting changed**;
+  - the body holds the cause, the fix, the findings and evidence, the judge's reasons, the staging numbers and the cost.
+- **No merge, ever:** the GitHub client has no merge call, and a test checks that no request ever touches a merge endpoint.
+- **The pause:** the graph stops at `await_review` (LangGraph `interrupt`) until the PR is merged or closed.
+  - merged: it watches production's Rollout; the fix live and the canary healthy means **resolved**, and a rolled-back canary **escalates**;
+  - closed: the incident is **abandoned**.
+- **Escalation** is a GitHub issue labelled `autopilot-escalation`, with the reason and the findings.
+- **Checkpoints register Autopilot's types:** LangGraph warned that restoring unregistered types will be blocked in a future version, which would break resuming an incident after an upgrade. All graph tests now pass in its strict mode.
+- **Not yet real:** all of this runs against a fake GitHub. The first real PR comes at the gate, with your token.
+
+✅ **Check:** what happens if the PR is merged but the canary rolls back? *(The graph escalates with "the canary was rolled back". Argo Rollouts has already put the old version back; a human decides what to do next.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: production had silently stopped following git 🔌
@@ -150,6 +168,18 @@
 - **Why:** M3 Problem 9 again. k3s registers a new pod with the network policies a moment after it starts, and under heavy paging that moment was longer than the probe's fixed 3-second wait.
 - **Fix:** probes retry up to 3 times, 3 s apart. An allowed path gets time to register; a blocked path must stay blocked on every try, so the check isn't weakened.
 - **Lesson:** a fixed sleep in a test encodes an assumption about machine speed. Retry with a bound instead.
+
+### Problem 5: production's worker crash-looped on a paging laptop 🔁
+
+- **What happened:** during `make check`, inferedge-mcp's call to production got `502 worker_unavailable` ("no children to pick from"). Production's worker had restarted 11 times (CrashLoopBackOff), and the gateway 7 times.
+- **Why:** every probe used Kubernetes' default **1-second** timeout, and nothing separated "starting" from "hung". On a node paging at thousands of pages/s, a healthy worker answered its liveness check too slowly, was killed, restarted, loaded its model slowly again, and was killed again. M3 had logged this as an observation; now it hit production.
+- **Fix** (charts, M4 step 8):
+  - a `startupProbe` allows up to 150 s to load the model;
+  - liveness allows 5 s per check and 5 failures in a row before a kill (about 50 s of real unresponsiveness);
+  - readiness and Redis's check allow 3 s.
+
+  Staging has it now. Production gets it when M4 is merged, because Argo CD follows `main`. Production recovered on its own once memory freed up.
+- **Lesson:** a liveness probe that's stricter than the slowest healthy response turns a slow node into an outage. This is the kind of fault Autopilot's `worker_health` hypothesis is for.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

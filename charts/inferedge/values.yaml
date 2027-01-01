@@ -63,15 +63,21 @@ keda:
   jobLagPerWorker: "20"
   scaleDownStabilizationSeconds: 60
 
-# Jaeger all-in-one. Off, it isn't deployed and the services don't trace
-# (saves memory for the step 9 and 10 runs).
 # API keys and per-tenant rate limits (M3 step 2). The Secret holds only key
-# hashes; `make deploy` creates it from secrets/api_keys.yaml (make api-keys).
+# hashes; `make deploy` and `make staging` create it from
+# secrets/api_keys.yaml (make api-keys).
 auth:
   enabled: true
   keysSecret: gateway-api-keys
 
+# Jaeger all-in-one. Off, it isn't deployed and the services don't trace
+# (saves memory for the step 9 and 10 runs).
 tracing:
+  enabled: true
+
+# Prometheus with the SLO rules. Staging turns it off: bench-mcp measures
+# staging from the client side (M3 step 7).
+prometheus:
   enabled: true
 
 ingress:

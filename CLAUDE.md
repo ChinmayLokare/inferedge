@@ -114,6 +114,9 @@ make deploy                    # build images, import into k3d, helm upgrade --i
 make keda                      # install KEDA 2.21.2 on k3d; then make deploy HELM_ARGS="--set keda.enabled=true"
 make deploy HELM_ARGS="--set llm.enabled=false --set tracing.enabled=false"   # lighter stack (memory)
 make argo                      # Argo Rollouts + Argo CD core (pinned) on k3d; the cluster then follows charts/inferedge + values-k3d.yaml from git
+make staging                   # staging copy in inferedge-staging (Helm, images :staging; not Argo CD, because k8s-mcp changes it)
+make mcp-deploy                # the 4 MCP servers in namespace autopilot (builds images, Secrets from secrets/; k3d only)
+make mcp-kill                  # emergency: every MCP write tool refuses at once; make mcp-deploy turns writes back on
 make lint                      # gofmt, go vet, golangci-lint, ruff check, ruff format --check
 make fmt                       # format Go and Python in place
 make typecheck                 # Pyright
@@ -148,4 +151,6 @@ Autopilot scenario commands get added in M4 and M5.
 - **Argo CD puts back a `helm upgrade` or ConfigMap edit on k3d:** the Application self-heals to git. Change the chart in git, or remove the Application (`kubectl delete -f deploy/argo/inferedge-app.yaml`; it has no finalizer, so the workloads stay) before `bench/dilution.py` or `make bench`.
 - **`helm upgrade --wait` fails with `Rollout ... not ready`:** Helm 4 can't read Argo Rollouts status; the resources were applied. Let Argo CD manage the release.
 - **Every `/v1/*` request returns 401:** the gateway needs `Authorization: Bearer <key>` since M3 step 2. Run `make api-keys` and use the key from `secrets/api_keys.env` (`INFEREDGE_API_KEY_DEV` for manual calls); the benchmark and k6 pick theirs up by themselves.
+- **Never import an M3 gateway as `inferedge-gateway:local` while production follows a `main` without API keys:** the new gateway refuses to start without its keys file. Staging uses `:staging` for this reason; after M3 is merged, `make deploy` creates the production key Secret.
+- **Python MCP tool errors start with `Error executing tool <name>: `** (the SDK adds it); match on `refused: <reason>` anywhere in the text, as Go servers send it bare.
 - **Ingress requests return 404:** Traefik routes by host name; use `http://inferedge.local:8088` or send `Host: inferedge.local`.

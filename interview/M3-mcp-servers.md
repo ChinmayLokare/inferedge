@@ -89,6 +89,18 @@
 
 ✅ **Check:** why does inferedge-mcp have its own tenant, not the benchmark's or a shared one? *(Its rate limit and its usage are then its own. A looping agent hits its own limit of 20 texts/s, not the platform's capacity or another client's budget.)*
 
+## Step 7: staging and the servers on the cluster 🟠 (branch `m3-staging`)
+
+🎯 **Goal:** everything runs on the k3d cluster: a staging copy agents may change, and the four servers next to it.
+
+- **Staging** (`inferedge-staging`): the same Helm chart with a small profile (one worker; no LLM, tracing, Prometheus, KEDA, canary or ingress), installed by `make staging`, **not** by Argo CD. Argo CD's self-heal would undo every change k8s-mcp makes, and making those changes is staging's whole job.
+- **The servers** (`autopilot`): a small new chart, where each server gets its own ServiceAccount, an audit-log volume and the same hardening (non-root, read-only filesystem, no extra Linux capabilities). Only the servers with write tools get a Kubernetes token at all; prometheus-mcp has none.
+- **Secrets come from the git-ignored `secrets/` folder:** role tokens (`scripts/mcp_tokens.py`) and tenant keys. Nothing secret is in the charts.
+- **Deny by default, before any RBAC:** on the real cluster k8s-mcp got `rbac_forbidden` ("cannot list resource pods … in the namespace inferedge"), and bench-mcp's `run` was refused as `kill_switch_unreadable`. prometheus-mcp read production's Prometheus, and inferedge-mcp embedded our sentence through the production gateway (-0.05241).
+- **Memory (measured):** the four servers use 125 MiB together (about 5 MiB per Go server, because there's no client-go; about 58 MiB per Python server). Staging uses 151 MiB.
+
+✅ **Check:** why did bench-mcp refuse its first run on the cluster, when its token and role were right? *(Its ServiceAccount couldn't read the kill switch yet (no RBAC), and an unreadable kill switch means "no writes". That is the fail-closed rule working before anyone wrote a permission for it.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝
@@ -128,6 +140,12 @@
 - **Why it matters:** in M4, prometheus-mcp is how agents see incidents. After a restart, the first spike of deadline drops or rejections would be missing, and an agent could rule out `capacity` wrongly.
 - **Fix:** the gateway and worker create every known label combination at 0 when they start. 12 deadline-drop series now sit at 0 in Prometheus before any traffic. It's startup-only code, so it wasn't re-benchmarked.
 - **Lesson:** test the tools agents will read with a real incident, not only with fakes. The fake Prometheus in the tests always had full series.
+
+### Problem 7: one image tag could have taken production down 🏷️
+
+- **What nearly happened:** production on k3d follows `main` through Argo CD, and `main`'s chart (M2) runs `inferedge-gateway:local` with no API keys. Importing the new M3 gateway under that same tag would have replaced production's gateway with one that refuses to start without its keys file.
+- **Caught in planning:** staging uses its own tag, `:staging`, and `make staging` never touches `:local`. A CLAUDE.md gotcha records it.
+- **Lesson:** a mutable tag shared by two environments is a hidden link between them. Staging must not be able to change production, even by accident.
 
 ## 📝 Q&A log (added when you ask about this milestone)
 

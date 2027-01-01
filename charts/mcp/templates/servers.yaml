@@ -1,0 +1,31 @@
+# The kill switch ConfigMap, read through the API by every server with write tools.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mcp-kill-switch
+data:
+  writes_enabled: {{ .Values.killSwitch.writesEnabled | quote }}
+---
+{{ include "mcp.server" (dict "root" $ "name" "prometheus-mcp" "image" .Values.images.prometheusMcp "port" 8090 "kube" false "res" .Values.resources.go
+  "env" (list
+    (dict "name" "PROMETHEUS_URL" "value" .Values.prometheusUrl)
+    (dict "name" "KILL_SWITCH" "value" "off")) ) }}
+---
+{{ include "mcp.server" (dict "root" $ "name" "k8s-mcp" "image" .Values.images.k8sMcp "port" 8091 "kube" true "res" .Values.resources.go
+  "env" (list) ) }}
+---
+{{ include "mcp.server" (dict "root" $ "name" "bench-mcp" "image" .Values.images.python "port" 8092 "kube" true "res" .Values.resources.python
+  "command" (list "python" "-m" "bench_mcp")
+  "env" (list
+    (dict "name" "STAGING_GATEWAY_URL" "value" .Values.stagingGatewayUrl)
+    (dict "name" "BENCH_API_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" "bench-mcp-key" "key" "key")))
+    (dict "name" "MCP_ALLOWED_HOSTS" "value" "bench-mcp:*,bench-mcp.autopilot:*,bench-mcp.autopilot.svc:*,bench-mcp.autopilot.svc.cluster.local:*")
+    (dict "name" "PYTHONDONTWRITEBYTECODE" "value" "1")) ) }}
+---
+{{ include "mcp.server" (dict "root" $ "name" "inferedge-mcp" "image" .Values.images.python "port" 8093 "kube" true "res" .Values.resources.python
+  "command" (list "python" "-m" "inferedge_mcp")
+  "env" (list
+    (dict "name" "INFEREDGE_GATEWAY_URL" "value" .Values.inferedgeGatewayUrl)
+    (dict "name" "INFEREDGE_API_KEY" "valueFrom" (dict "secretKeyRef" (dict "name" "inferedge-mcp-key" "key" "key")))
+    (dict "name" "MCP_ALLOWED_HOSTS" "value" "inferedge-mcp:*,inferedge-mcp.autopilot:*,inferedge-mcp.autopilot.svc:*,inferedge-mcp.autopilot.svc.cluster.local:*")
+    (dict "name" "PYTHONDONTWRITEBYTECODE" "value" "1")) ) }}

@@ -549,6 +549,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 
 **Built in M3 step 6:** `inferedge-mcp` in [mcp/python/inferedge_mcp/](../mcp/python/inferedge_mcp/), over Streamable HTTP or stdio. It calls the gateway with its own key (tenant `inferedge-mcp`), so the gateway's limits apply to it like any client; a gateway 401, 429 or 503 is audited as the refusal `gateway_refused`. `submit_job` is its only write tool. The audit log records text counts, never the texts.
 
+**Built in M3 step 7:** staging (`inferedge-staging`, [values-staging.yaml](../charts/inferedge/values-staging.yaml), installed by `make staging`) and the four servers in `autopilot` ([charts/mcp](../charts/mcp/), `make mcp-deploy`). Staging's images have their own tag, so deploying staging never changes what production runs. Before step 8's RBAC, the cluster already denied by default: k8s-mcp got `rbac_forbidden` and bench-mcp's `run` was refused as `kill_switch_unreadable`.
+
 **Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
 
 ### 8.9 Failure handling

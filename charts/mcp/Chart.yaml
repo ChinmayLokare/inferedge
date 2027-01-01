@@ -1,0 +1,6 @@
+apiVersion: v2
+name: mcp
+description: InferEdge's MCP servers in the autopilot namespace (design.md 8.8, M3)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

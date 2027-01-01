@@ -1,0 +1,23 @@
+# MCP servers (design.md 8.8). Installed by `make mcp-deploy` into the
+# autopilot namespace. Tokens, API keys and audit logs never live here:
+# make mcp-deploy creates the Secrets from the git-ignored secrets/ folder.
+
+images:
+  prometheusMcp: inferedge-prometheus-mcp:local   # imported into k3d by make mcp-deploy
+  k8sMcp: inferedge-k8s-mcp:local
+  python: inferedge-mcp-py:local                  # bench-mcp and inferedge-mcp
+
+# The kill switch (design.md 9): write tools run only while this is "true".
+# In an emergency: make mcp-kill (sets it to "false" at once).
+killSwitch:
+  writesEnabled: "true"
+
+tokensSecret: mcp-tokens          # SHA-256 of each role token -> role
+prometheusUrl: http://prometheus.inferedge:9090
+stagingGatewayUrl: http://gateway.inferedge-staging:8080
+inferedgeGatewayUrl: http://gateway.inferedge:8080
+auditVolumeSize: 64Mi
+
+resources:
+  go: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+  python: {requests: {cpu: 20m, memory: 80Mi}, limits: {cpu: 500m, memory: 256Mi}}

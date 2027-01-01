@@ -1,0 +1,26 @@
+# Staging profile (M3 step 7): the namespace inferedge-staging, where
+# k8s-mcp may change config and replicas and bench-mcp replays load.
+# Installed by `make staging` with Helm, NOT by Argo CD: Argo CD's self-heal
+# would undo the changes k8s-mcp makes here by design (M3 plan).
+# Smallest useful copy of production: one worker, no LLM, tracing, KEDA,
+# canary, ingress or Prometheus.
+images:
+  gateway: inferedge-gateway:staging    # own tag: production's :local images stay untouched
+  worker: inferedge-worker:staging
+llm:
+  enabled: false
+tracing:
+  enabled: false
+prometheus:
+  enabled: false
+keda:
+  enabled: false
+rollouts:
+  enabled: false
+ingress:
+  enabled: false
+worker:
+  replicas: 1
+config:
+  RERANK_ENABLED: "false"
+  OTEL_EXPORTER_OTLP_ENDPOINT: ""

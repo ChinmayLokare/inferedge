@@ -15,7 +15,7 @@ GO_MODULES := gateway mcp/go
 GO_TEST_FLAGS ?= -count=1   # CI adds -race (needs cgo, usually missing on Windows)
 TORCH_INDEX := --index-strategy unsafe-best-match --extra-index-url https://download.pytorch.org/whl/cpu
 
-.PHONY: help dev api-keys model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
+.PHONY: help dev api-keys mcp-tokens staging mcp-images mcp-deploy mcp-kill model model-embed parity proto up down images cluster deploy keda argo smoke lint fmt typecheck test test-go test-py test-rules check bench
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -64,6 +64,44 @@ deploy: images ## Deploy with Helm to the local k3d cluster only
 	helm upgrade --install inferedge charts/inferedge -n inferedge --create-namespace --wait --timeout 10m $(HELM_ARGS)
 	kubectl rollout restart -n inferedge deploy/worker deploy/gateway
 	kubectl rollout status -n inferedge deploy/worker --timeout=300s
+
+K3D_ONLY = @test "$$(kubectl config current-context)" = "k3d-$(CLUSTER)" || { echo "Refusing: kubectl context is not k3d-$(CLUSTER)"; exit 2; }
+
+staging: ## Staging copy in inferedge-staging (Helm, not Argo CD: k8s-mcp changes it); images tagged :staging
+	$(K3D_ONLY)
+	docker build -t inferedge-gateway:staging gateway
+	docker build -t inferedge-worker:staging -f worker/Dockerfile .
+	k3d image import inferedge-gateway:staging inferedge-worker:staging -c $(CLUSTER)
+	$(PY) scripts/api_keys.py
+	kubectl create namespace inferedge-staging --dry-run=client -o yaml | kubectl apply -f -
+	kubectl create secret generic gateway-api-keys -n inferedge-staging --from-file=api_keys.yaml=secrets/api_keys.yaml --dry-run=client -o yaml | kubectl apply -f -
+	helm upgrade --install inferedge-staging charts/inferedge -n inferedge-staging -f charts/inferedge/values-staging.yaml --wait --timeout 10m
+	kubectl rollout restart -n inferedge-staging deploy/worker deploy/gateway
+	kubectl rollout status -n inferedge-staging deploy/worker --timeout=300s
+
+mcp-tokens: ## A token per MCP role into git-ignored secrets/ (keeps existing tokens)
+	$(PY) scripts/mcp_tokens.py
+
+mcp-images: ## Build the MCP server images
+	docker build -f mcp/go/Dockerfile --build-arg SERVER=prometheus-mcp -t inferedge-prometheus-mcp:local mcp
+	docker build -f mcp/go/Dockerfile --build-arg SERVER=k8s-mcp -t inferedge-k8s-mcp:local mcp
+	docker build -f mcp/python/Dockerfile -t inferedge-mcp-py:local mcp
+
+mcp-deploy: mcp-images ## MCP servers in the autopilot namespace (k3d only); Secrets made from secrets/
+	$(K3D_ONLY)
+	k3d image import inferedge-prometheus-mcp:local inferedge-k8s-mcp:local inferedge-mcp-py:local -c $(CLUSTER)
+	$(PY) scripts/api_keys.py
+	$(PY) scripts/mcp_tokens.py
+	kubectl create namespace autopilot --dry-run=client -o yaml | kubectl apply -f -
+	kubectl create secret generic mcp-tokens -n autopilot --from-file=mcp_tokens.yaml=secrets/mcp_tokens.yaml --dry-run=client -o yaml | kubectl apply -f -
+	kubectl create secret generic bench-mcp-key -n autopilot --from-literal=key="$$(grep '^INFEREDGE_API_KEY_BENCH=' secrets/api_keys.env | cut -d= -f2-)" --dry-run=client -o yaml | kubectl apply -f -
+	kubectl create secret generic inferedge-mcp-key -n autopilot --from-literal=key="$$(grep '^INFEREDGE_API_KEY_INFEREDGE_MCP=' secrets/api_keys.env | cut -d= -f2-)" --dry-run=client -o yaml | kubectl apply -f -
+	helm upgrade --install mcp charts/mcp -n autopilot --wait --timeout 5m $(HELM_ARGS)
+	kubectl rollout restart -n autopilot deploy/prometheus-mcp deploy/k8s-mcp deploy/bench-mcp deploy/inferedge-mcp
+
+mcp-kill: ## Emergency: every MCP write tool refuses at once (kill switch off); undo with make mcp-deploy
+	$(K3D_ONLY)
+	kubectl patch configmap mcp-kill-switch -n autopilot --type merge -p '{"data":{"writes_enabled":"false"}}'
 
 KEDA_VERSION := 2.21.2
 keda: ## Install KEDA (pinned) on the local k3d cluster; then make deploy HELM_ARGS="--set keda.enabled=true"

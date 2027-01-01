@@ -14,8 +14,8 @@ servers:
   k8s-mcp:
     roles:
       worker: [get, logs, history]
-      experiment: [get, history, patch_config, scale]
-    writes: [patch_config, scale]
+      experiment: [get, history, patch_config, scale, set_memory_limit]
+    writes: [patch_config, scale, set_memory_limit]
   bench-mcp:
     roles:
       experiment: [run, result]

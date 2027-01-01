@@ -26,6 +26,14 @@ config:
     BATCHING_ENABLED: {type: enum, values: ["true", "false"], restarts: [worker]}  # revert_config
     ADMISSION_LIMIT: {type: int, min: 10, max: 200, restarts: [gateway]}    # set_admission_limit
 
+# set_memory_limit sets this container's memory limit (raise_memory_limit,
+# design.md 8.6: up to 2 GiB). Changing the pod template rolls new pods.
+memory:
+  deployment: worker
+  container: worker
+  min_mib: 512     # the chart's memory request; a limit below it is invalid
+  max_mib: 2048
+
 # scale sets this Deployment's replicas (scale_workers).
 scale:
   deployment: worker

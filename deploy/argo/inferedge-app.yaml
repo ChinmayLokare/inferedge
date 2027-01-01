@@ -24,8 +24,13 @@ spec:
     automated:
       selfHeal: true   # drift from git is put back
       prune: false     # nothing is deleted without a person
-  # KEDA owns the worker's replica count.
+    syncOptions: [RespectIgnoreDifferences=true]   # syncs leave the fields below alone too
   ignoreDifferences:
+    # KEDA owns the worker's replica count.
     - group: argoproj.io
       kind: Rollout
-      jsonPointers: [/spec/replicas]
+      jsonPointers: [/spec/replicas, /spec/restartAt]
+    # A restart by `make deploy` (new image under the same tag) is not drift.
+    - group: apps
+      kind: Deployment
+      jsonPointers: [/spec/template/metadata/annotations/kubectl.kubernetes.io~1restartedAt]

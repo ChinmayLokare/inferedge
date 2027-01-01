@@ -167,6 +167,8 @@ flowchart LR
 - **Fix:** `kubectl apply --server-side`; a dedicated `AppProject` limited to this repository and namespace (tighter than `default` anyway); Argo CD manages the release, so Helm's wait no longer matters.
 - **Lesson:** "lean install" modes leave out pieces other parts quietly expect. Read what core mode drops before relying on it.
 
+- **Found later (M4 Problem 1):** the canary test left the live Argo CD Application tracking the branch `m2-canary`. Once that branch was deleted after M2, production stopped following git until M4 step 1 put it back.
+
 ### Problem 8: The same export had different bytes on Linux 🐧
 - **Symptom:** the new CI smoke job (step 11) never got an embedding: the worker refused `minilm.onnx` with a checksum mismatch. The weight files matched; only the graph files differed, for both models.
 - **Finding it:** GitHub only lets admins read job logs, so the job printed the registry check, the container logs and a per-section fingerprint of the graph as annotations, which anyone can read. The fingerprints narrowed it to two things.

@@ -75,7 +75,8 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 | M1 Fix and measure | ✅ done 2026-12-29; merged to `main` 2026-12-29 (fast-forward through the 11 step branches) |
 | M2 Adaptive platform | ✅ done 2026-12-31 (11 steps; step 4 dropped by measurement, ADR-0011); merged to `main` 2026-12-31 (fast-forward) |
 | M3 MCP servers | ✅ done 2027-01-01 (10 steps); merged to `main` 2027-01-01 (fast-forward) |
-| M4 to M6 | not started |
+| M4 Autopilot | in progress (plan approved 2027-01-01) |
+| M5 to M6 | not started |
 
 - **Deployed:** the k3d cluster `inferedge` is running (Compose stack stopped to save memory): production on Argo CD from `main` (M2 chart and `:local` images), staging from `make staging` (M3 chart, `:staging` images), and the four MCP servers in `autopilot` from `make mcp-deploy` with RBAC and NetworkPolicies. Stop it with `k3d cluster stop inferedge`; `docker compose up -d` brings Compose back for benchmarks.
 - **M1 gate:** [bench/reports/m1-gate.md](bench/reports/m1-gate.md), v1 vs final alternating on compose, 2026-12-29.
@@ -98,6 +99,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-29 (M2): `ORT_INTRA_OP_THREADS=1` (8 threads in a 1.5-CPU container were throttled); capacity 99.9 RPS, admission limit 20; batching default no wait (ADR-0011); M2 step 4 (feedback controller) dropped.
 - 2026-12-31 (M2): KEDA scales workers on offered texts/s (not queue depth, which flaps); the worker canary runs through Argo CD core and Argo Rollouts with analysis on the canary pods only.
 - 2027-01-01: M3 plan approved (10 steps, design.md section 15): gateway API keys in M3, staging installed by Helm (not Argo CD), MCP audit log on a volume.
+- 2027-01-01: M4 plan approved (11 steps, design.md section 15): Haiku 5.5 for live runs, $2 cap for all of M4 and $0.10 per incident; real PRs on this repo during gate runs only (user's fine-grained token, no merge); fault harness toggles Argo CD self-heal; alerts polled through prometheus-mcp.
 
 ## 5. Commands
 
@@ -111,7 +113,7 @@ make up                        # Docker Compose stack: gateway, worker, Redis, P
 .venv/Scripts/python -m inferedge_mcp --stdio   # inferedge-mcp for Claude Code locally (env: INFEREDGE_GATEWAY_URL, INFEREDGE_API_KEY, MCP_STDIO_TOKEN, PERMISSIONS_FILE, TOKENS_FILE, AUDIT_LOG, KILL_SWITCH=on)
 make down                      # stop the Compose stack
 make cluster                   # create the local k3d cluster (stop the compose stack first; Traefik on localhost:8088)
-make deploy                    # build images, import into k3d, helm upgrade --install charts/inferedge (k3d-inferedge only)
+make deploy                    # production on k3d: import images + key Secret, then Argo CD from git + restarts (Helm with values-k3d.yaml only if Argo CD isn't installed)
 make keda                      # install KEDA 2.21.2 on k3d; then make deploy HELM_ARGS="--set keda.enabled=true"
 make deploy HELM_ARGS="--set llm.enabled=false --set tracing.enabled=false"   # lighter stack (memory)
 make argo                      # Argo Rollouts + Argo CD core (pinned) on k3d; the cluster then follows charts/inferedge + values-k3d.yaml from git
@@ -150,6 +152,7 @@ Autopilot scenario commands get added in M4 and M5.
 - **Benchmark slower everywhere, even at 10 RPS:** check free memory first (`host memory` in each run's `machine.txt`). Under about 500 MB free the laptop pages and every number gets worse. Close apps, then compare against a control: deploy the old images and the new ones in turn and set `BENCH_DEPLOYED_COMMIT` (see `bench/reports/m1-step3-cache-key.md`).
 - **kubectl can't reach a new k3d cluster (host.docker.internal times out):** create it with `--api-port 127.0.0.1:6550`, as `make cluster` does.
 - **Memory runs out after building images on k3d:** the WSL VM keeps the build's file cache. Free it with `docker run --rm --privileged --pid=host redis:7.4.12-alpine sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"` (deletes nothing).
+- **Check what Argo CD follows:** `kubectl get application inferedge -n argocd -o jsonpath='{.spec.source.targetRevision}'` must say `main`. After M2's canary test it pointed at the deleted branch `m2-canary` and production silently stopped following git (M4 Problem 1); `make deploy` re-applies the Application from the repo.
 - **Argo CD puts back a `helm upgrade` or ConfigMap edit on k3d:** the Application self-heals to git. Change the chart in git, or remove the Application (`kubectl delete -f deploy/argo/inferedge-app.yaml`; it has no finalizer, so the workloads stay) before `bench/dilution.py` or `make bench`.
 - **`helm upgrade --wait` fails with `Rollout ... not ready`:** Helm 4 can't read Argo Rollouts status; the resources were applied. Let Argo CD manage the release.
 - **Every `/v1/*` request returns 401:** the gateway needs `Authorization: Bearer <key>` since M3 step 2. Run `make api-keys` and use the key from `secrets/api_keys.env` (`INFEREDGE_API_KEY_DEV` for manual calls); the benchmark and k6 pick theirs up by themselves.

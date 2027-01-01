@@ -55,6 +55,9 @@ func TestRBACMatchesLimits(t *testing.T) {
 	if !slices.Equal(sorted(r.RestartDeployments), sorted(restarts)) {
 		t.Errorf("restart deployments: RBAC %v, limits %v", r.RestartDeployments, restarts)
 	}
+	if !slices.Contains(r.RestartDeployments, l.Memory.Deployment) {
+		t.Errorf("memory deployment %q can't be patched under RBAC %v", l.Memory.Deployment, r.RestartDeployments)
+	}
 	if r.ScaleDeployment != l.Scale.Deployment {
 		t.Errorf("scale deployment: RBAC %q, limits %q", r.ScaleDeployment, l.Scale.Deployment)
 	}

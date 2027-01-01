@@ -26,6 +26,7 @@ const (
 	ReasonKeyNotAllowed       = "key_not_allowed"
 	ReasonValueOutOfRange     = "value_out_of_range"
 	ReasonReplicasOutOfRange  = "replicas_out_of_range"
+	ReasonMemoryOutOfRange    = "memory_out_of_range"
 	ReasonRBACForbidden       = "rbac_forbidden" // the API server said 403
 )
 
@@ -408,6 +409,69 @@ func (a *app) scale(ctx context.Context, _ string, in ScaleInput) (ScaleOutput, 
 	return ScaleOutput{Namespace: ns, Deployment: s.Deployment, Before: cur.Spec.Replicas, After: in.Replicas}, nil
 }
 
+// MemoryInput is set_memory_limit's arguments.
+type MemoryInput struct {
+	MemoryMiB int    `json:"memory_mib" jsonschema:"the new memory limit in MiB, 512 to 2048"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"only inferedge-staging (the default)"`
+}
+
+// MemoryOutput reports the change.
+type MemoryOutput struct {
+	Namespace  string `json:"namespace"`
+	Deployment string `json:"deployment"`
+	Container  string `json:"container"`
+	Before     string `json:"before"`
+	After      string `json:"after"`
+}
+
+// setMemoryLimit is raise_memory_limit (design.md 8.6). A new pod template
+// rolls new pods, so no separate restart is needed.
+func (a *app) setMemoryLimit(ctx context.Context, _ string, in MemoryInput) (MemoryOutput, error) {
+	ns, err := a.checkWrite(in.Namespace)
+	if err != nil {
+		return MemoryOutput{}, err
+	}
+	m := a.limits.Memory
+	if in.MemoryMiB < m.MinMiB || in.MemoryMiB > m.MaxMiB {
+		return MemoryOutput{}, guard.Refuse(ReasonMemoryOutOfRange, fmt.Sprintf("%d MiB is outside %d to %d", in.MemoryMiB, m.MinMiB, m.MaxMiB))
+	}
+	path := "/apis/apps/v1/namespaces/" + ns + "/deployments/" + m.Deployment
+	var d struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					Containers []struct {
+						Name      string `json:"name"`
+						Resources struct {
+							Limits map[string]string `json:"limits"`
+						} `json:"resources"`
+					} `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if err := a.kube.get(ctx, path, nil, &d); err != nil {
+		return MemoryOutput{}, apiErr(err)
+	}
+	out := MemoryOutput{Namespace: ns, Deployment: m.Deployment, Container: m.Container, After: strconv.Itoa(in.MemoryMiB) + "Mi"}
+	found := false
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name == m.Container {
+			out.Before, found = c.Resources.Limits["memory"], true
+		}
+	}
+	if !found {
+		return MemoryOutput{}, fmt.Errorf("deployment %s has no container %s", m.Deployment, m.Container)
+	}
+	body := map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{
+		"name": m.Container, "resources": map[string]any{"limits": map[string]string{"memory": out.After}},
+	}}}}}}
+	if err := a.kube.patch(ctx, path, "application/strategic-merge-patch+json", body); err != nil {
+		return MemoryOutput{}, apiErr(err)
+	}
+	return out, nil
+}
+
 func newServer(g *guard.Guard, a *app) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "k8s-mcp", Version: "0.1.0"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "get", Description: "Summaries of deployments, rollouts, pods, configmaps, services or replicasets in inferedge or inferedge-staging (never secrets)."},
@@ -420,5 +484,7 @@ func newServer(g *guard.Guard, a *app) *mcp.Server {
 		mcpserve.Guarded(g, "patch_config", a.patchConfig))
 	mcp.AddTool(s, &mcp.Tool{Name: "scale", Description: "Set the staging worker Deployment's replicas (1 to 4)."},
 		mcpserve.Guarded(g, "scale", a.scale))
+	mcp.AddTool(s, &mcp.Tool{Name: "set_memory_limit", Description: "Set the staging worker container's memory limit (512 to 2048 MiB); new pods roll out."},
+		mcpserve.Guarded(g, "set_memory_limit", a.setMemoryLimit))
 	return s
 }

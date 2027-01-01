@@ -13,6 +13,9 @@ cases:
   - {name: experiment patches staging, server: k8s-mcp, token: token-experiment-test, tool: patch_config, writes: enabled, want: allowed}
   - {name: experiment may not read logs, server: k8s-mcp, token: token-experiment-test, tool: logs, writes: enabled, want: tool_not_allowed}
   - {name: kill switch stops patch, server: k8s-mcp, token: token-experiment-test, tool: patch_config, writes: disabled, want: writes_disabled}
+  - {name: experiment sets memory, server: k8s-mcp, token: token-experiment-test, tool: set_memory_limit, writes: enabled, want: allowed}
+  - {name: worker may not set memory, server: k8s-mcp, token: token-worker-test, tool: set_memory_limit, writes: enabled, want: tool_not_allowed}
+  - {name: kill switch stops memory change, server: k8s-mcp, token: token-experiment-test, tool: set_memory_limit, writes: disabled, want: writes_disabled}
   - {name: kill switch stops scale, server: k8s-mcp, token: token-experiment-test, tool: scale, writes: disabled, want: writes_disabled}
   - {name: unreadable kill switch refuses writes, server: k8s-mcp, token: token-experiment-test, tool: scale, writes: error, want: kill_switch_unreadable}
   - {name: kill switch leaves reads alone, server: k8s-mcp, token: token-experiment-test, tool: get, writes: disabled, want: allowed}

@@ -24,5 +24,5 @@
 ## Consequences
 
 - A new tool or fix needs a line in `permissions.yaml` and, for k8s-mcp, in `limits.yaml`, plus a shared guard case or a server test; the extensibility table in design section 21 still applies.
-- `raise_memory_limit` and `rollback_model` (fix menu, section 8.6) have no k8s-mcp tool yet. They need one, with RBAC, before M4 can propose them.
+- `raise_memory_limit` and `rollback_model` (fix menu, section 8.6) had no k8s-mcp tool at first. M4 step 1 added `set_memory_limit` for `raise_memory_limit`; `rollback_model` still needs one, with RBAC, before Autopilot can propose it.
 - Staging must not be managed by Argo CD with self-heal, or it would undo k8s-mcp's changes (M3 plan decision).

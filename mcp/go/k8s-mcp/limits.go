@@ -37,6 +37,12 @@ type Limits struct {
 		Min        int    `yaml:"min"`
 		Max        int    `yaml:"max"`
 	} `yaml:"scale"`
+	Memory struct {
+		Deployment string `yaml:"deployment"`
+		Container  string `yaml:"container"`
+		MinMiB     int    `yaml:"min_mib"`
+		MaxMiB     int    `yaml:"max_mib"`
+	} `yaml:"memory"`
 }
 
 // parseLimits loads limits.yaml and rejects settings that would widen the
@@ -66,6 +72,9 @@ func parseLimits(data []byte) (*Limits, error) {
 	}
 	if l.Config.ConfigMap == "" || l.Scale.Deployment == "" || l.Scale.Min < 0 || l.Scale.Max < l.Scale.Min {
 		return nil, fmt.Errorf("limits: config.configmap, scale.deployment and a scale range are required")
+	}
+	if l.Memory.Deployment == "" || l.Memory.Container == "" || l.Memory.MinMiB < 64 || l.Memory.MaxMiB < l.Memory.MinMiB {
+		return nil, fmt.Errorf("limits: memory needs a deployment, a container and a range of at least 64 MiB")
 	}
 	for key, spec := range l.Config.Keys {
 		switch spec.Type {

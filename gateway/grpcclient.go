@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
@@ -65,17 +66,7 @@ func initGRPC() error {
 func callWorkerGRPC(ctx context.Context, lane string, texts []string) (*WorkerResponse, *apiError) {
 	reply, err := grpcWorker.Infer(ctx, &inferedgev1.InferRequest{Texts: texts, Lane: lane})
 	if err != nil {
-		switch status.Code(err) {
-		case codes.DeadlineExceeded:
-			if ctx.Err() != nil {
-				return nil, deadlineError(lane, "waiting_for_worker")
-			}
-			return nil, deadlineError(lane, "worker") // the worker dropped it
-		case codes.Unavailable, codes.Canceled:
-			return nil, &apiError{http.StatusBadGateway, "worker_unavailable", fmt.Sprintf("worker unavailable: %v", err)}
-		default:
-			return nil, &apiError{http.StatusBadGateway, "worker_error", fmt.Sprintf("worker error: %v", err)}
-		}
+		return nil, grpcCallError(ctx, lane, err, time.Now())
 	}
 
 	if len(reply.GetResults()) != len(texts) {
@@ -102,4 +93,25 @@ func callWorkerGRPC(ctx context.Context, lane string, texts []string) (*WorkerRe
 		}
 	}
 	return worker, nil
+}
+
+// grpcCallError maps a failed Infer call to the API error and the deadline
+// stage. DeadlineExceeded is the gateway's own deadline ("waiting_for_worker")
+// when the request's deadline has passed, else the worker dropped it
+// ("worker"). The deadline time is checked, not only ctx.Err(): gRPC's timer
+// can return DeadlineExceeded a moment before the context registers that its
+// deadline passed, and the drop would be blamed on the worker (M4 Problem 2).
+func grpcCallError(ctx context.Context, lane string, err error, now time.Time) *apiError {
+	switch status.Code(err) {
+	case codes.DeadlineExceeded:
+		deadline, has := ctx.Deadline()
+		if ctx.Err() != nil || (has && !now.Before(deadline)) {
+			return deadlineError(lane, "waiting_for_worker")
+		}
+		return deadlineError(lane, "worker") // the worker dropped it
+	case codes.Unavailable, codes.Canceled:
+		return &apiError{http.StatusBadGateway, "worker_unavailable", fmt.Sprintf("worker unavailable: %v", err)}
+	default:
+		return &apiError{http.StatusBadGateway, "worker_error", fmt.Sprintf("worker error: %v", err)}
+	}
 }

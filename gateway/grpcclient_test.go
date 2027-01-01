@@ -144,3 +144,42 @@ func TestGRPCTransportWorkerDown(t *testing.T) {
 		t.Errorf("got %d %s, want 502 worker_unavailable", rec.Code, rec.Body.String())
 	}
 }
+
+// pendingDeadlineCtx has a deadline, but its Err() is still nil: the moment
+// between gRPC's timer firing and the context's own timer (M4 Problem 2).
+type pendingDeadlineCtx struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c pendingDeadlineCtx) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c pendingDeadlineCtx) Err() error                  { return nil }
+
+func TestGRPCCallErrorStages(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	dl := status.Error(codes.DeadlineExceeded, "deadline")
+	tests := []struct {
+		name  string
+		ctx   context.Context
+		stage string
+	}{
+		{"deadline passed, context not yet told", pendingDeadlineCtx{context.Background(), now.Add(-time.Millisecond)}, "waiting_for_worker"},
+		{"deadline exactly now", pendingDeadlineCtx{context.Background(), now}, "waiting_for_worker"},
+		{"time left: the worker dropped it", pendingDeadlineCtx{context.Background(), now.Add(time.Second)}, "worker"},
+		{"no deadline at all", context.Background(), "worker"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			before := dropped(tc.stage)
+			if e := grpcCallError(tc.ctx, laneInteractive, dl, now); e.Code != "deadline_exceeded" {
+				t.Fatalf("code %s", e.Code)
+			}
+			if dropped(tc.stage) != before+1 {
+				t.Errorf("%s not counted", tc.stage)
+			}
+		})
+	}
+	if e := grpcCallError(context.Background(), laneInteractive, status.Error(codes.Unavailable, "x"), now); e.Code != "worker_unavailable" {
+		t.Errorf("unavailable: %s", e.Code)
+	}
+}

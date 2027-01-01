@@ -1,0 +1,33 @@
+# What k8s-mcp may read and change (design.md 8.6 and 8.8). The server checks
+# every call against this file; Kubernetes RBAC (M3 step 8) enforces the same
+# boundary again, so a bug here still can't reach production.
+
+# Namespaces the read tools (get, logs, history) may look at.
+read_namespaces: [inferedge, inferedge-staging]
+
+# The only namespace the write tools (patch_config, scale) may change.
+write_namespace: inferedge-staging
+
+# Kinds get and history accept. Secrets are never readable.
+kinds: [deployment, rollout, pod, configmap, service, replicaset]
+
+logs:
+  max_minutes: 30
+  max_lines: 200
+
+# patch_config changes one key of this ConfigMap, then restarts the
+# Deployments that read it (pods read the ConfigMap only at start).
+# Keys and ranges follow the fix menu (design.md 8.6).
+config:
+  configmap: inferedge-config
+  keys:
+    MAX_WAIT_MS: {type: int, min: 0, max: 500, restarts: [worker]}          # revert_config (the running example's incident)
+    MAX_BATCH_SIZE: {type: int, min: 1, max: 64, restarts: [worker]}        # revert_config
+    BATCHING_ENABLED: {type: enum, values: ["true", "false"], restarts: [worker]}  # revert_config
+    ADMISSION_LIMIT: {type: int, min: 10, max: 200, restarts: [gateway]}    # set_admission_limit
+
+# scale sets this Deployment's replicas (scale_workers).
+scale:
+  deployment: worker
+  min: 1
+  max: 4

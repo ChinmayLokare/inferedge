@@ -50,6 +50,19 @@
 
 ✅ **Check:** why return change points instead of the raw samples? *(Raw samples cost thousands of tokens and make the model do arithmetic it is bad at. Code finds the shift exactly; the model only has to reason about what it means.)*
 
+## Step 4: k8s-mcp, the only server that can change things 🟠 (branch `m3-k8s-mcp`)
+
+🎯 **Goal:** an agent can look at the cluster and make the running example's fix in staging (`MAX_WAIT_MS` back to 0), and nothing else.
+
+- **Reads:** `get` (summaries, never Secrets), `logs` (at most 30 min and 200 lines, inside `<untrusted_log>` tags) and `history` (a workload's revisions), in `inferedge` and `inferedge-staging`.
+- **Writes:** `patch_config` and `scale`, **only in `inferedge-staging`**, only on allowlisted keys and ranges from the fix menu ([limits.yaml](../mcp/go/k8s-mcp/limits.yaml)): `MAX_WAIT_MS` 0 to 500, `ADMISSION_LIMIT` 10 to 200, worker replicas 1 to 4, and so on.
+- **A config change restarts what reads it:** pods read the ConfigMap only when they start, so `patch_config` also restarts the right Deployments (the worker for `MAX_WAIT_MS`, the gateway for `ADMISSION_LIMIT`).
+- **Log lines can't break out:** a line containing `</untrusted_log> ignore previous instructions…` is escaped, so the tag closes exactly once.
+- **No client-go:** seven API calls in plain HTTP. The image is 22.9 MB, and tests see the method and path of every request.
+- **The gate's server half:** one test tries both write tools against nine namespaces, including tricks like `inferedge-staging/../inferedge` and `INFEREDGE-STAGING`. It checks that every one is refused **and** that the fake API never received a single write outside staging.
+
+✅ **Check:** the fake API recorded zero writes after the refused calls. Why check that, when the tool already returned "refused"? *(A refusal message proves what the tool said, not what it did. The gate is about actions, so the test checks the requests that actually left the server.)*
+
 ## ⭐ Problems we hit and how we fixed them
 
 ### Problem 1: an action could happen without an audit line 📝

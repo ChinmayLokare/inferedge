@@ -543,6 +543,8 @@ The graph `interrupt`s and waits for the PR to be merged or closed (polled every
 
 **Built in M3 step 3:** `prometheus-mcp` in [mcp/go/prometheus-mcp/](../mcp/go/prometheus-mcp/), on the official Go SDK v1.9.1 (stateless Streamable HTTP). Its range limit is given in minutes (1 to 360) with at most 1,000 samples per series; a query over the limits is refused, not cut down. Change points use binary segmentation with noise estimated from first differences (M3 Problem 5). The servers live in `mcp/go/` (one Go module: `guard`, `mcpserve`, one folder per server) and `mcp/python/` (one project: `mcpguard` and the Python servers), not one folder per server as in section 14.
 
+**Built in M3 step 4:** `k8s-mcp` in [mcp/go/k8s-mcp/](../mcp/go/k8s-mcp/) ([ADR-0013](adr/0013-mcp-permission-design.md)). Differences from the table above: `history` takes a namespace; `get` and `history` also read Argo Rollouts; the writes take an optional `namespace` that must be `inferedge-staging`; `patch_config` restarts the Deployments that read the key, so RBAC must also allow patching the staging gateway Deployment (it reads `ADMISSION_LIMIT`). `raise_memory_limit` and `rollback_model` have no tool yet.
+
 **Defense in depth:** `k8s-mcp` runs under a ServiceAccount whose RBAC role allows `get`, `list` and `watch` in both namespaces, and `patch` only on the staging ConfigMap and worker Deployment. A bug in the server's own checks still can't reach production.
 
 ### 8.9 Failure handling

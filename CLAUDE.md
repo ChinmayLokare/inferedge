@@ -105,6 +105,7 @@ make help                      # list all targets
 make dev                       # create .venv (Python 3.12) with worker, test, bench and model-tool deps
 make model                     # export MiniLM (pinned revision) + tokenizer, parity gate, registry checksum check (exit 1 on mismatch)
 .venv/Scripts/python model/registry_tool.py update   # after an intended new export: bump version in models/registry.yaml first
+make api-keys                  # API keys per tenant into git-ignored secrets/ (api_keys.env holds the keys; make up/deploy run it)
 make up                        # Docker Compose stack: gateway, worker, Redis, Prometheus (needs make model)
 make down                      # stop the Compose stack
 make cluster                   # create the local k3d cluster (stop the compose stack first; Traefik on localhost:8088)
@@ -145,4 +146,5 @@ Autopilot scenario commands get added in M4 and M5.
 - **Memory runs out after building images on k3d:** the WSL VM keeps the build's file cache. Free it with `docker run --rm --privileged --pid=host redis:7.4.12-alpine sh -c "sync; echo 3 > /proc/sys/vm/drop_caches"` (deletes nothing).
 - **Argo CD puts back a `helm upgrade` or ConfigMap edit on k3d:** the Application self-heals to git. Change the chart in git, or remove the Application (`kubectl delete -f deploy/argo/inferedge-app.yaml`; it has no finalizer, so the workloads stay) before `bench/dilution.py` or `make bench`.
 - **`helm upgrade --wait` fails with `Rollout ... not ready`:** Helm 4 can't read Argo Rollouts status; the resources were applied. Let Argo CD manage the release.
+- **Every `/v1/*` request returns 401:** the gateway needs `Authorization: Bearer <key>` since M3 step 2. Run `make api-keys` and use the key from `secrets/api_keys.env` (`INFEREDGE_API_KEY_DEV` for manual calls); the benchmark and k6 pick theirs up by themselves.
 - **Ingress requests return 404:** Traefik routes by host name; use `http://inferedge.local:8088` or send `Host: inferedge.local`.

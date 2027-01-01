@@ -112,6 +112,14 @@ func initAuth() {
 	}
 	auth = cfg
 	limiter = newRedisLimiter(redisClient)
+	// Load the Lua script now: otherwise the first request pays for dialing
+	// Redis and loading it, can pass the 50 ms timeout and fail open (seen
+	// once per gateway start in the M3 step 2 benchmark).
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := tokenBucketScript.Load(ctx, redisClient).Err(); err != nil {
+		log.Printf("auth: could not preload the rate-limit script (will load on first use): %v", err)
+	}
 	log.Printf("auth: %d API keys for %d tenants", len(cfg.keys), len(cfg.tenants))
 }
 

@@ -1,0 +1,18 @@
+date: 2027-01-01T11:30:28-05:00
+commit: c87023e (deployed images; set by BENCH_DEPLOYED_COMMIT)
+harness commit: 8c915d0139020076e56241c50a546569853998e3
+branch: m3-api-keys
+uncommitted changes to tracked files: no
+os: Windows-11-10.0.26300-SP0
+cpu: Intel(R) Core(TM) i5-9300HF CPU @ 2.40GHz
+logical cpus (host): 8
+ram (host): 7.9 GiB
+docker desktop vm: 8 CPUs, 3121373184 bytes memory, server 28.0.4
+platform: docker compose (no Kubernetes)
+python: 3.12.16, aiohttp 3.14.5
+target: http://localhost:18080/v1/inference
+rates: [10, 50, 100], modes: ['no_batching', 'batching', 'cache'], duration per run: 20 s, client timeout: 15 s
+config at start: {"ADMISSION_LATENCY_TARGET_MS": "100", "ADMISSION_LIMIT": "", "API_KEYS_FILE": "/run/inferedge/api_keys.yaml", "AUTH_DISABLED": "false", "BATCHING_ENABLED": "true", "BATCH_POLICY": "fixed", "BULK_ADMISSION_LIMIT": "64", "BULK_DEFAULT_DEADLINE_MS": "30000", "BULK_EVERY_N": "4", "CACHE_ENABLED": "true", "CACHE_TTL_SECONDS": "3600", "DEFAULT_DEADLINE_MS": "500", "DEFAULT_MODEL": "minilm-l6-v2", "DEFAULT_RERANK_MODEL": "ms-marco-minilm-l6", "GENERATE_ADMISSION_LIMIT": "4", "GENERATE_DEFAULT_DEADLINE_MS": "30000", "GENERATE_MAX_TOKENS": "256", "GENERATE_MODEL": "smollm2-360m-instruct-q8", "GRPC_PORT": "50051", "INTERACTIVE_CAPACITY_RPS": "99.9", "JOB_CLAIM_IDLE_MS": "30000", "JOB_MAX_ATTEMPTS": "3", "LLM_URL": "http://llm:8080", "MAX_BATCH_SIZE": "16", "MAX_BODY_BYTES": "1048576", "MAX_DEADLINE_MS": "30000", "MAX_TEXTS": "64", "MAX_TEXT_BYTES": "8192", "MAX_WAIT_MS": "10", "MIN_FORWARD_MS": "10", "ORT_INTRA_OP_THREADS": "1", "OTEL_EXPORTER_OTLP_ENDPOINT": "", "REDIS_URL": "redis://redis:6379", "RERANK_ENABLED": "true", "RERANK_MODEL": "ms-marco-minilm-l6", "TENANTS_FILE": "/etc/inferedge/tenants.yaml", "TRACE_SAMPLE_RATIO": "0.1", "WORKER_ENCODE_CONCURRENCY": "2", "WORKER_GRPC_ADDR": "worker:50051", "WORKER_MAX_IDLE_CONNS": "256", "WORKER_TRANSPORT": "grpc", "WORKER_URL": "http://worker:8000", "images": {"gateway": "inferedge-gateway:m2final", "worker": "inferedge-worker:m2final"}}
+worker resources: {"cpus": 1.5, "memory": "2147483648"}
+host memory at start: 250 MB available, 18592 pages/s
+host memory at end: 268 MB available, 5208 pages/s

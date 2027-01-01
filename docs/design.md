@@ -346,6 +346,8 @@ These alerts are what start Autopilot.
 
 - **API keys:** stored as hashes, mapped to a tenant.
 - **Per-tenant token-bucket rate limits** in Redis.
+
+**Built in M3 step 2:** every `/v1/*` route needs `Authorization: Bearer <key>` (401 `unauthorized` otherwise; `/healthz` and `/metrics` stay open). The gateway holds only SHA-256 hashes, from a Kubernetes Secret or Compose's git-ignored `secrets/` folder (`make api-keys`), and won't start without them unless `AUTH_DISABLED=true`. Limits are per tenant in [charts/inferedge/files/tenants.yaml](../charts/inferedge/files/tenants.yaml), counted in texts (passages for rerank, 1 per generate call) and charged after validation, before cache and admission: 429 `rate_limited` with `Retry-After`. The bucket is one atomic Lua script on Redis's clock, so gateway replicas share it. A Redis error or a check over 50 ms lets the request through (`inferedge_ratelimit_errors_total`): rate limits are for fairness, and the key check never depends on Redis. A 429 is a 4xx, so it doesn't count against the availability SLO.
 - **Size limits** from section 7.1.
 - **TLS:** cert-manager issues a local CA certificate for the ingress.
 - **NetworkPolicies:** only the gateway reaches workers, and only the `autopilot` namespace reaches the MCP servers.

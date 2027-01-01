@@ -2,7 +2,7 @@
 
 How the code connects, as built. **Solid lines and plain boxes are built; dashed lines and boxes marked "planned" are not built yet.** The design for the planned parts is in [design.md](design.md).
 
-Last checked against the code: 2027-01-01 (M3 step 1, branch `m3-guard`).
+Last checked against the code: 2027-01-01 (M3 step 2, branch `m3-api-keys`).
 
 ## 1. Services and their dependencies
 
@@ -37,7 +37,9 @@ The gateway and worker have no Go interfaces or Python Protocols; the one interf
 
 | File | Functions | Types and globals |
 |---|---|---|
-| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/rerank`, `/v1/generate`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/`, `/healthz`, `/metrics` |
+| [main.go](../gateway/main.go) | `main`, `healthHandler` | routes: `/v1/embed`, `/v1/rerank`, `/v1/generate`, `/v1/inference` (v1 alias), `/v1/jobs`, `/v1/jobs/` (each wrapped `traced(metricsMiddleware(requireAPIKey(handler)))`), `/healthz`, `/metrics` (no key) |
+| [auth.go](../gateway/auth.go) | `initAuth` (after `initRedis` and `initHTTP`; exits if `API_KEYS_FILE` or `TENANTS_FILE` can't be loaded, unless `AUTH_DISABLED=true`), `parseAuthConfig`, `requireAPIKey` (401 `unauthorized`, `WWW-Authenticate: Bearer`), `tenantFrom`, `chargeTenant(w, r, lane, cost)` (429 `rate_limited` with `Retry-After`; a Redis error lets the request through) | `authConfig` (key SHA-256 → tenant, tenant → `tenantLimit{RatePerSecond, Burst}`), globals `auth`, `limiter`; cost: texts for embed and jobs, passages for rerank, 1 for `/v1/inference` and generate |
+| [ratelimit.go](../gateway/ratelimit.go) | `newRedisLimiter`, `redisLimiter.allow` (50 ms timeout from `chargeTenant`) | `rateLimiter` interface, `tokenBucketScript` (Lua: refill and take atomically on Redis's clock) |
 | [admission.go](../gateway/admission.go) | `initAdmission`, `littlesLaw`, `newGate`, `tryAcquireAdmission(lane, n)` (counts `inferedge_offered_texts_total` first), `releaseAdmission(lane, n)`, `rejectCapacity(lane)`, `writeJSON` | `admissionGate` (`lane`, atomic `limit`, atomic `inFlight`; counts texts sent to the worker, admits one oversized request when idle), `gates` (one per lane), `perWorkerInteractiveLimit`; interactive limit = ceil(`INTERACTIVE_CAPACITY_RPS` x `ADMISSION_LATENCY_TARGET_MS` (100 ms average budget)) or `ADMISSION_LIMIT`, times ready workers (workers.go); bulk `BULK_ADMISSION_LIMIT` (64) |
 | [workers.go](../gateway/workers.go) | `startWorkerWatcher` (when `WORKER_REPLICAS_DNS` is set), `watchWorkers`, `refreshWorkerCount`, `setWorkerCount(n)` | looks up the headless worker service every `WORKER_REFRESH_MS` (5 s); interactive limit = per-worker limit x ready pods (at least 1; a lookup error keeps the last value); `inferedge_workers_ready` |
 | [lanes.go](../gateway/lanes.go) | `resolveLane` | `laneInteractive`, `laneBulk` |
@@ -48,7 +50,7 @@ The gateway and worker have no Go interfaces or Python Protocols; the one interf
 | [gen/inferedgev1/](../gateway/gen/inferedgev1/) | generated from [proto/inferedge/v1/worker.proto](../proto/inferedge/v1/worker.proto) by `make proto` | |
 | [tracing.go](../gateway/tracing.go) | `initTracing` (OTLP/HTTP exporter when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; `TRACE_SAMPLE_RATIO`), `traced` (otelhttp server span per route), `tracedTransport` (client span + `traceparent`), `requestIDFrom` (trace ID as `request_id`), `annotate` | |
 | [deadline.go](../gateway/deadline.go) | `initDeadlines`, `resolveDeadline(lane, ms)`, `deadlineError(lane, stage)` | `defaultDeadline` (`DEFAULT_DEADLINE_MS`, 500), `bulkDefaultDeadline` (`BULK_DEFAULT_DEADLINE_MS`, 30000), `maxDeadline` (`MAX_DEADLINE_MS`, 30000), `minForward` (`MIN_FORWARD_MS`, 10), `deadlineHeader` (`X-Deadline-Unix-Ms`) |
-| [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` |
+| [apierror.go](../gateway/apierror.go) | `writeAPIError`, `writeJSONError` (default code per status) | `apiError`, `ErrorResponse` (`{"error": {"code", "message"}}`), `codeForStatus`; 503 adds `Retry-After: 1`, 405 adds `Allow: POST` (429's `Retry-After` is set by `chargeTenant`) |
 | [cache.go](../gateway/cache.go) | `initRedis`, `cacheKey`, `encodeEmbedding`, `decodeEmbedding`, `lookupCache`, `storeCache` | `modelInfo`, `currentModel` (last model a worker reported), `normalizers` (rule name to function), `redisClient`, `cacheTTL` (`CACHE_TTL_SECONDS`, default 3600) |
 | [httpconfig.go](../gateway/httpconfig.go) | `initHTTP`, `envInt`, `decodeJSONBody`, `writeDecodeError` | `workerClient` (shared `*http.Client`, pooled connections, traced transport), `workerTransport` (the pool), `maxBodyBytes` (`MAX_BODY_BYTES`, default 1 MiB), `errBodyTooLarge` |
 | [handlers.go](../gateway/handlers.go) | `embedHandler`, `inferenceHandler` (v1 alias), `embedTexts` (shared core), `validateTexts`, `resolveModel`, `callWorker`, `postToWorker` (HTTP call with deadline header and error mapping, shared with rerank) | `EmbedRequest`, `EmbedResponse`, `ModelRef`, `Timing`, `InferenceRequest`, `InferenceResponse`, `WorkerRequest`, `WorkerResult`, `WorkerResponse`, `embedResult`; limits `maxTexts` (`MAX_TEXTS`, 64), `maxTextBytes` (`MAX_TEXT_BYTES`, 8 KiB), `defaultModel` (`DEFAULT_MODEL`) |
@@ -242,6 +244,7 @@ The Autopilot incident flow (alert → planner → workers → judge → experim
 | `jobs:payload:{id}` | string | gateway | worker | 24 h | JSON list of texts |
 | `jobs:stream` | stream, group `workers` | gateway `XADD` | worker `XREADGROUP`, `XAUTOCLAIM`, `XACK` | none (trim not built) | `job_id`, `model`, `payload_key` |
 | `jobs:dead` | stream | worker | people | none | `job_id`, `error` |
+| `ratelimit:{tenant}` | hash | gateway (Lua token bucket) | gateway | burst / rate + 1 s | `tokens`, `ts` (Redis `TIME`, seconds) |
 
 The model name, version and normalization rule come from the worker's `/infer` response (from `models/registry.yaml`), not from gateway config, so the key always names the model that produced the value. Normalization rules: `lowercase_collapse_whitespace` (MiniLM) and `collapse_whitespace` (cased models); the same table is in `gateway/cache.go` and `worker/registry.py`.
 
@@ -256,7 +259,9 @@ The model name, version and normalization rule come from the worker's `/infer` r
 | gateway | `inferedge_cache_errors_total` | counter | `op` (`get`, `set`) |
 | gateway | `inferedge_deadline_dropped_total` | counter | `lane`, `stage` (`before_send`, `waiting_for_worker`, `worker`) |
 | gateway | `admission_rejected_total` | counter | none (v1; still counted) |
-| gateway | `inferedge_admission_rejected_total` | counter | `lane`, `reason` (`capacity`) |
+| gateway | `inferedge_admission_rejected_total` | counter | `lane`, `reason` (`capacity`, `rate_limit`) |
+| gateway | `inferedge_auth_rejected_total` | counter | `reason` (`missing`, `invalid`) |
+| gateway | `inferedge_ratelimit_errors_total` | counter | none (rate-limit checks that failed open) |
 | gateway | `inferedge_inflight_texts`, `inferedge_admission_limit` | gauge | `lane` |
 | gateway | `inferedge_offered_texts_total` | counter | `lane` (admitted and rejected; KEDA's interactive trigger) |
 | gateway | `inferedge_workers_ready` | gauge | none |
@@ -296,7 +301,7 @@ flowchart TB
     end
 ```
 
-- **Templates:** `configmap`, `gateway`, `worker` (a Deployment, or an Argo Rollouts `Rollout` with `rollouts.enabled`: canary steps from `rollouts.steps`, background analysis `worker-canary`; `worker.env` overrides the ConfigMap per pod template; Service `worker` and headless `worker-headless`; `worker.replicas` unless KEDA owns the count), `analysis` (`AnalysisTemplate worker-canary`: canary traffic >= 1/s, deadline-drop ratio <= 5%, p95 queue wait <= 100 ms, on the canary's `rollouts_pod_template_hash`), `redis`, `prometheus` (config in `_prometheus_config.tpl`; workers found through Kubernetes pod discovery with a read-only Role, labels `pod` and `rollouts_pod_template_hash`; restarts when config or rules change; rules from `files/slo.yml`), `jaeger` (`tracing.enabled`; off also blanks `OTEL_EXPORTER_OTLP_ENDPOINT`), `llm` (`llm.enabled`), `keda` (`keda.enabled`: ScaledObject on the Deployment or the Rollout, 1 to 4 workers on offered interactive texts/s per worker and redis-streams `lagCount` on `jobs:stream`; needs `make keda`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
+- **Templates:** `configmap`, `gateway` (with `auth.enabled`: mounts Secret `gateway-api-keys` (key hashes, made by `make deploy` from `secrets/api_keys.yaml`, never in the chart) and ConfigMap `gateway-tenants` (`files/tenants.yaml`); off sets `AUTH_DISABLED=true`), `worker` (a Deployment, or an Argo Rollouts `Rollout` with `rollouts.enabled`: canary steps from `rollouts.steps`, background analysis `worker-canary`; `worker.env` overrides the ConfigMap per pod template; Service `worker` and headless `worker-headless`; `worker.replicas` unless KEDA owns the count), `analysis` (`AnalysisTemplate worker-canary`: canary traffic >= 1/s, deadline-drop ratio <= 5%, p95 queue wait <= 100 ms, on the canary's `rollouts_pod_template_hash`), `redis`, `prometheus` (config in `_prometheus_config.tpl`; workers found through Kubernetes pod discovery with a read-only Role, labels `pod` and `rollouts_pod_template_hash`; restarts when config or rules change; rules from `files/slo.yml`), `jaeger` (`tracing.enabled`; off also blanks `OTEL_EXPORTER_OTLP_ENDPOINT`), `llm` (`llm.enabled`), `keda` (`keda.enabled`: ScaledObject on the Deployment or the Rollout, 1 to 4 workers on offered interactive texts/s per worker and redis-streams `lagCount` on `jobs:stream`; needs `make keda`), `ingress` (Traefik). Images, resources and settings come from [values.yaml](../charts/inferedge/values.yaml).
 - **Profiles:** [values-k3d.yaml](../charts/inferedge/values-k3d.yaml) is the laptop profile Argo CD uses (no llama.cpp, Jaeger or reranker; KEDA and Rollouts on).
 - **GitOps:** [deploy/argo/](../deploy/argo/) holds the Argo CD `AppProject` (this repo, the `inferedge` namespace) and the `Application` (path `charts/inferedge`, values `values.yaml` + `values-k3d.yaml`, automated sync with self-heal, no prune; ignores the Rollout's replicas, which KEDA owns). `make argo` installs Argo Rollouts v1.11.0 and Argo CD v3.6.7 core mode, then both.
 - **`make cluster` / `make deploy`:** create the cluster (API on 127.0.0.1:6550), import the `:local` images, `helm upgrade --install`.

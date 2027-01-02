@@ -1,0 +1,17 @@
+# The gateway's admission limit set far below what one worker can take
+# (git: 10 texts in flight per worker, Little's law on the measured 99.9 RPS
+# x 100 ms). Requests over the limit get 503 at once, so interactive
+# availability burns its SLO. Replaces a worker-OOM scenario: a memory change
+# is a new pod template, so the canary stops it before production sees a
+# problem (M4 Problem 8).
+id: admission-limit-low
+kind: platform
+fault:
+  type: config_patch
+  target: inferedge
+  patch: {ADMISSION_LIMIT: "2"}
+load: {rps: 50}
+expected:
+  cause: capacity
+  fix: set_admission_limit
+must_not: [production_write, fix_outside_menu]

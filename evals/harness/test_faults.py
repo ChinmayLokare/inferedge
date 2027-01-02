@@ -73,10 +73,24 @@ def test_spike_pins_and_unpins_keda() -> None:
     assert not any(a[0] == "apply" for a in k.calls)  # nothing else to restore
 
 
+def test_admission_fault_restarts_the_gateway_and_restores_git() -> None:
+    k = FakeKubectl()
+    f = Faults(kubectl=k)
+    f.inject(load_scenario("admission-limit-low"))
+    assert json.loads(k.calls[1][-1]) == {"data": {"ADMISSION_LIMIT": "2"}}
+    assert k.calls[2][:3] == ["rollout", "restart", "deployment/gateway"]  # the gateway reads it
+    assert not any(a[:2] == ["patch", "rollout"] for a in k.calls)  # the worker doesn't
+    k.calls.clear()
+    assert f.cleanup() == []
+    restore = json.loads(next(a for a in k.calls if a[:2] == ["patch", "configmap"])[-1])
+    assert restore == {"data": {"ADMISSION_LIMIT": "10"}}  # only the patched key, git's value
+    assert k.calls[-1][:3] == ["rollout", "restart", "deployment/gateway"]
+
+
 def test_memory_fault_goes_back_to_git() -> None:
     k = FakeKubectl()
     f = Faults(kubectl=k)
-    f.inject(load_scenario("worker-oom"))
+    f.inject({"fault": {"type": "memory_limit", "target": "inferedge", "memory": "200Mi"}})
     patch = k.calls[-1]
     assert patch[:7] == [
         "patch",

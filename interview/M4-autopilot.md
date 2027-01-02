@@ -160,14 +160,17 @@
 
 🎯 **Goal:** reproduce the gate's three faults on the local cluster, always undo them, and watch what Autopilot does.
 
-- **Three scenarios** as YAML (the design's format): `MAX_WAIT_MS` 0 → 500; a 150 RPS spike with KEDA pinned at one worker; the worker's memory limit lowered.
+- **Three scenarios** as YAML (the design's format): `MAX_WAIT_MS` 0 → 500; a 150 RPS spike with KEDA pinned at one worker; the admission limit lowered from 10 to 2 texts in flight (it replaced a worker-OOM scenario, below).
 - **The harness** uses admin credentials as test code, never through Autopilot. It refuses any cluster but `k3d-inferedge` and any namespace but `inferedge`, and **always cleans up** (config back to git, Argo CD self-heal on, KEDA un-paused), returning problems instead of raising them.
 - **An unpaid run of fault 1, end to end:**
   - the SLO alerts fired **210 s** after the fault;
   - Autopilot noticed on its own and opened an incident;
   - with no model key it couldn't check anything, so it **escalated** ("only 0 hypotheses checked"): the safe outcome;
   - cleanup put production back, and Argo CD went back to Synced and Healthy.
-- **Fault 3 didn't fault:** at 200 MiB the worker ran with 0 restarts, so the canary promoted it as harmless. An OOM needs a much lower limit or load-driven memory growth, and the canary already guards bad deploys (Problem 8).
+- **The first fault 3 didn't fault:** at 200 MiB the worker ran with 0 restarts, so the canary promoted it as harmless. A lower limit would crash new pods at start, and the canary would stop that before production saw a problem (Problem 8). **Replaced** (your decision) with `ADMISSION_LIMIT` 10 → 2: requests over the limit get an instant 503, which burns availability.
+  - Git didn't hold the limit (the gateway computed 10 from 99.9 RPS × 100 ms), so there was nothing to restore it to. `ADMISSION_LIMIT: "10"` is now in the chart: the same value, so serving doesn't change (the staging gateway's log confirms it).
+  - For `capacity`, the fix chooser now puts back a limit that's **lower than git's** with `set_admission_limit`; otherwise it scales workers as before.
+  - The harness restarts whatever reads the patched key (the gateway here, the worker for `MAX_WAIT_MS`; k8s-mcp's `limits.yaml` says which), and cleanup restores only the keys it patched.
 
 ✅ **Check:** why record which alerts were already firing before injecting a fault? *(Slow-burn alerts use 1-hour and 6-hour windows and keep firing long after an earlier test. Without a baseline, the harness would count them as this fault's alert.)*
 

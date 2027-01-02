@@ -45,14 +45,17 @@ class FakeCluster:
         prod_replicas: int = 1,
         prod_memory: str = "512Mi",
         stop_bench_after: int | None = None,
+        prod_admission: str = "10",
     ) -> None:
         self.config = {
             "inferedge": {
+                "ADMISSION_LIMIT": prod_admission,
                 "MAX_WAIT_MS": prod_wait,
                 "MAX_BATCH_SIZE": "16",
                 "BATCHING_ENABLED": "true",
             },
             "inferedge-staging": {
+                "ADMISSION_LIMIT": "10",
                 "MAX_WAIT_MS": "0",
                 "MAX_BATCH_SIZE": "16",
                 "BATCHING_ENABLED": "true",
@@ -227,6 +230,25 @@ async def test_scale_workers_from_offered_load(peak: float, replicas: str) -> No
     assert fix == FixProposal(fix_id="scale_workers", params={"replicas": replicas})
 
 
+@pytest.mark.parametrize(
+    ("live", "want"),
+    [
+        ("2", FixProposal(fix_id="set_admission_limit", params={"value": "10"})),
+        ("10", FixProposal(fix_id="scale_workers", params={"replicas": "3"})),
+        ("50", FixProposal(fix_id="scale_workers", params={"replicas": "3"})),
+    ],
+    ids=["lowered: restore git's limit", "as in git: scale", "raised: scale"],
+)
+async def test_capacity_restores_a_lowered_admission_limit(live: str, want: FixProposal) -> None:
+    fix = await propose_fix(
+        state("capacity", [offered(150.0)]),
+        MENUS,
+        lab(FakeCluster(prod_admission=live)).mcp,
+        git_values_from_dir(REPO),
+    )
+    assert fix == want
+
+
 def oom_finding(oom: bool) -> Finding:
     last = (
         "terminated: OOMKilled (exit 137) at 2027-01-01T12:10:00Z"
@@ -316,6 +338,20 @@ async def test_capacity_experiment_scales_and_scales_back() -> None:
         "scale 1",
     ]
     assert c.replicas["inferedge-staging"] == 1 and result.slo_met
+
+
+async def test_admission_experiment_copies_production_then_restores() -> None:
+    c = FakeCluster(offered_peak=50.0, prod_admission="2")
+    await run_experiment(
+        state("capacity"),
+        FixProposal(fix_id="set_admission_limit", params={"value": "10"}),
+        MENUS,
+        lab(c),
+    )
+    assert c.log[0] == "patch ADMISSION_LIMIT=2"  # staging reproduces production first
+    assert "patch ADMISSION_LIMIT=10" in c.log  # then the fix
+    assert c.config["inferedge-staging"]["ADMISSION_LIMIT"] == "10"  # back to staging's own
+    assert c.config["inferedge"]["ADMISSION_LIMIT"] == "2"  # production untouched
 
 
 async def test_memory_experiment_copies_production_limit_first() -> None:

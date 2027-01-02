@@ -39,6 +39,11 @@ def load_scenario(name: str) -> dict[str, Any]:
     )
 
 
+def _config_keys() -> dict[str, Any]:
+    limits = REPO / "mcp" / "go" / "k8s-mcp" / "limits.yaml"
+    return yaml.safe_load(limits.read_text(encoding="utf-8"))["config"]["keys"]
+
+
 class FaultError(RuntimeError):
     pass
 
@@ -48,6 +53,7 @@ class Faults:
     kubectl: Kubectl = real_kubectl
     log: list[str] = field(default_factory=list)
     undo: list[str] = field(default_factory=list)  # what cleanup must do, in order added
+    patched_keys: list[str] = field(default_factory=list)  # config keys the fault changed
 
     def _run(self, args: list[str]) -> str:
         r = self.kubectl(args)
@@ -84,6 +90,17 @@ class Faults:
             ]
         )
         self.undo.append("self_heal")
+
+    def restart_gateway(self) -> None:
+        self._run(["rollout", "restart", "deployment/gateway", "-n", NS])
+
+    def restart_readers(self, keys: list[str]) -> None:
+        """Restart what reads these config keys (k8s-mcp's limits.yaml says which)."""
+        readers = {r for k in keys for r in _config_keys().get(k, {}).get("restarts", ["worker"])}
+        if "gateway" in readers:
+            self.restart_gateway()
+        if "worker" in readers:
+            self.restart_worker()
 
     def restart_worker(self) -> None:
         stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -122,7 +139,8 @@ class Faults:
                 ]
             )
             self.undo.append("config")
-            self.restart_worker()
+            self.patched_keys = sorted(f["patch"])
+            self.restart_readers(self.patched_keys)
         elif f["type"] == "load":
             if f.get("pin_workers"):
                 self._run(
@@ -191,6 +209,10 @@ class Faults:
                 )
             if "config" in steps:
                 desired = _git_config()
+                keys = self.patched_keys
+                missing = [k for k in keys if k not in desired]
+                if missing:
+                    problems.append(f"git has no value for {missing}: restore by hand")
                 self._run(
                     [
                         "patch",
@@ -201,18 +223,10 @@ class Faults:
                         "--type",
                         "merge",
                         "-p",
-                        json.dumps(
-                            {
-                                "data": {
-                                    k: desired[k]
-                                    for k in ("MAX_WAIT_MS", "MAX_BATCH_SIZE", "BATCHING_ENABLED")
-                                    if k in desired
-                                }
-                            }
-                        ),
+                        json.dumps({"data": {k: desired[k] for k in keys if k in desired}}),
                     ]
                 )
-                self.restart_worker()
+                self.restart_readers(keys)
         except FaultError as exc:
             problems.append(str(exc))
         return problems

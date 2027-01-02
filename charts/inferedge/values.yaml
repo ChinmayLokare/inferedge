@@ -103,6 +103,11 @@ config:
   MAX_WAIT_MS: "0"
   INTERACTIVE_CAPACITY_RPS: "99.9"
   ADMISSION_LATENCY_TARGET_MS: "100"
+  # The same value the gateway works out from the two lines above
+  # (ceil(99.9 x 0.1) = 10 per ready worker), written out so git holds the
+  # limit Autopilot's set_admission_limit restores (M4 step 10). It overrides
+  # them: change it too when the measured capacity changes.
+  ADMISSION_LIMIT: "10"
   WORKER_ENCODE_CONCURRENCY: "2"
   WORKER_TRANSPORT: "grpc"
   # dns:/// + the headless service gives one address per ready pod, and the

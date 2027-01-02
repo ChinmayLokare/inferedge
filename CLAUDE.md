@@ -100,6 +100,7 @@ InferEdge is a self-hosted inference platform: a Go gateway and Python ONNX Runt
 - 2026-12-31 (M2): KEDA scales workers on offered texts/s (not queue depth, which flaps); the worker canary runs through Argo CD core and Argo Rollouts with analysis on the canary pods only.
 - 2027-01-01: M3 plan approved (10 steps, design.md section 15): gateway API keys in M3, staging installed by Helm (not Argo CD), MCP audit log on a volume.
 - 2027-01-01: M4 plan approved (11 steps, design.md section 15): Haiku 5.5 for live runs, $2 cap for all of M4 and $0.10 per incident; real PRs on this repo during gate runs only (user's fine-grained token, no merge); fault harness toggles Argo CD self-heal; alerts polled through prometheus-mcp.
+- 2027-01-01 (M4 step 10): gate fault 3 is `ADMISSION_LIMIT` 10 → 2 (`capacity` → `set_admission_limit`), not a worker OOM; `ADMISSION_LIMIT: "10"` written into the chart (same value the gateway computed) so git holds it.
 
 ## 5. Commands
 
